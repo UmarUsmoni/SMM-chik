@@ -829,3 +829,99 @@ def test_auto_register_admin_chat_id():
         
     admin_chat = bot.app.db.get_setting("admin_chat_id")
     assert admin_chat == "998877"
+
+
+def test_webhook_reject_and_trash_escape_html_in_titles():
+    import bot.app
+
+    marker_tag = '<a href="https://example.invalid/marker">'
+    malicious_title = f"Breaking {marker_tag}Official Link</a> & C++ <template>"
+    escaped_title = bot.app.publisher._escape_html(malicious_title)
+
+    reject_item_id = bot.app.db.save_news_item(
+        "test", "inj-reject", malicious_title, "https://example.invalid/reject", {}
+    )
+    trash_item_id = bot.app.db.save_news_item(
+        "test", "inj-trash", malicious_title, "https://example.invalid/trash", {}
+    )
+
+    captured_calls = []
+
+    async def fake_post(self, url, *args, **kwargs):
+        captured_calls.append((url, kwargs.get("json")))
+        return MagicMock(status_code=200)
+
+    with patch("httpx.AsyncClient.post", new=fake_post):
+        for idx, action_data in enumerate((f"reject_{reject_item_id}", f"trash_{trash_item_id}"), start=1):
+            payload = {
+                "update_id": 2000 + idx,
+                "callback_query": {
+                    "id": f"cb_escape_{idx}",
+                    "message": {
+                        "message_id": 200 + idx,
+                        "chat": {"id": 12345, "type": "private"},
+                        "text": "Moderation preview",
+                    },
+                    "data": action_data,
+                },
+            }
+            resp = client.post("/webhook", json=payload)
+            assert resp.status_code == 200
+
+    edit_payloads = [body for url, body in captured_calls if "editMessageText" in url]
+    assert len(edit_payloads) == 2
+    for body in edit_payloads:
+        assert body["parse_mode"] == "HTML"
+        assert marker_tag not in body["text"]
+        assert "<template>" not in body["text"]
+        assert escaped_title in body["text"]
+
+
+@pytest.mark.asyncio
+async def test_publish_background_escapes_html_in_confirmation_and_fallback():
+    import bot.app
+
+    marker_tag = '<a href="https://example.invalid/marker">'
+    malicious_title = f"Breaking {marker_tag}Official Link</a> & C++ <template>"
+    escaped_title = bot.app.publisher._escape_html(malicious_title)
+
+    item = {
+        "id": 910,
+        "source": "source",
+        "source_id": "source-id-910",
+        "title": malicious_title,
+        "url": "https://example.invalid/article",
+        "raw_data": {},
+        "status": "pending_review",
+        "adapted_title": None,
+        "adapted_text": None,
+    }
+
+    with patch.object(bot.app.db, "get_by_id", return_value=item), patch(
+        "smm_engine.content.adapter.ContentAdapter.adapt_news",
+        new=AsyncMock(side_effect=RuntimeError("adapter failed")),
+    ), patch.object(
+        bot.app.publisher, "publish_post_with_cover", new=AsyncMock(return_value=True)
+    ) as mock_publish, patch.object(
+        bot.app.db, "mark_published"
+    ), patch(
+        "smm_engine.publishers.threads_pub.ThreadsPublisher.publish_post",
+        new=AsyncMock(return_value=True),
+    ), patch(
+        "bot.app.edit_message_text", new_callable=AsyncMock
+    ) as mock_edit:
+        await bot.app.publish_item_background(910, 12345, 777)
+
+    mock_publish.assert_awaited_once()
+    fallback_text = mock_publish.await_args.args[1]
+    assert fallback_text == f"<b>{escaped_title}</b>"
+    formatted_fallback = bot.app.publisher._format_markdown_to_html(fallback_text)
+    assert marker_tag not in formatted_fallback
+    assert "<template>" not in formatted_fallback
+    assert f"<b>{escaped_title}</b>" == formatted_fallback
+
+    mock_edit.assert_awaited_once()
+    confirmation_text = mock_edit.await_args.args[2]
+    assert marker_tag not in confirmation_text
+    assert "<template>" not in confirmation_text
+    assert escaped_title in confirmation_text

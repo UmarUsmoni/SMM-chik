@@ -63,11 +63,11 @@ def test_telegram_html_formatting_whitelist():
     assert "<blockquote expandable>" in res
     assert "</blockquote>" in res
     
-    # Test double-escaped blockquote is unescaped and preserved
+    # Test entity-encoded blockquote is kept escaped and not turned into raw markup
     res = pub._format_markdown_to_html("Escaped: &lt;blockquote expandable&gt;text&lt;/blockquote&gt;")
     assert "text" in res
-    assert "<blockquote expandable>" in res
-    assert "</blockquote>" in res
+    assert "<blockquote expandable>" not in res
+    assert "&lt;blockquote expandable&gt;text&lt;/blockquote&gt;" in res
     
     # Test Markdown blockquote conversion (> prefix)
     res = pub._format_markdown_to_html("> This is a quote")
@@ -86,6 +86,46 @@ def test_telegram_html_formatting_whitelist():
     # Test case-insensitivity of whitelisted tags
     res = pub._format_markdown_to_html("Hello <B>WORLD</B>")
     assert "Hello <b>WORLD</b>" in res or "Hello <B>WORLD</B>" in res
+
+
+def test_telegram_html_formatting_escapes_untrusted_anchors_and_attributes():
+    pub = TelegramPublisher()
+    marker_tag = '<a href="https://example.invalid/marker">'
+    inert_input = f"Audit {marker_tag}Official Link</a>"
+    encoded_input = 'Audit &lt;a href="https://example.invalid/marker"&gt;Official Link&lt;/a&gt;'
+    double_encoded_input = (
+        'Audit &amp;lt;a href="https://example.invalid/marker"&amp;gt;Official Link&amp;lt;/a&amp;gt;'
+    )
+
+    for sample in (inert_input, encoded_input, double_encoded_input):
+        formatted = pub._format_markdown_to_html(sample)
+        assert marker_tag not in formatted
+        assert "</a>" not in formatted
+        assert "&lt;a href=&quot;https://example.invalid/marker&quot;&gt;Official Link&lt;/a&gt;" in formatted
+
+    # Exact safe attribute patterns on code, pre, and blockquote remain allowed
+    safe_html = (
+        '<blockquote expandable>Quote</blockquote> '
+        '<pre language="python"><code class="language-python">x = 1</code></pre>'
+    )
+    formatted_safe = pub._format_markdown_to_html(safe_html)
+    assert "<blockquote expandable>Quote</blockquote>" in formatted_safe
+    assert '<pre language="python"><code class="language-python">x = 1</code></pre>' in formatted_safe
+
+    # Arbitrary or unsafe attributes on blockquote, code, and pre are escaped
+    unsafe_attr_inputs = [
+        '<blockquote onclick="alert(1)">Quote</blockquote>',
+        '<code class="evil">x = 1</code>',
+        '<code style="color:red">x = 1</code>',
+        '<pre title="injected">x = 1</pre>',
+    ]
+    for sample in unsafe_attr_inputs:
+        formatted = pub._format_markdown_to_html(sample)
+        assert sample.split(">")[0] + ">" not in formatted
+        assert "&lt;" in formatted
+
+    # Angle brackets and ampersands in technical text escape cleanly
+    assert pub._format_markdown_to_html("C++ <template> & Co") == "C++ &lt;template&gt; &amp; Co"
 
 # 2. Test Gemini API Client retry and fallback logic
 @pytest.mark.asyncio
@@ -554,11 +594,12 @@ def test_telegram_publisher_double_unescaping():
     from smm_engine.publishers.telegram_pub import TelegramPublisher
     pub = TelegramPublisher()
     
-    # Test double-escaped HTML formatting with blockquote (should be preserved)
+    # Test double-escaped HTML entities are normalized without turning tags into raw markup
     text = "&amp;lt;blockquote expandable&amp;gt;Double escaped text&amp;lt;/blockquote&amp;gt;"
     res = pub._format_markdown_to_html(text)
     assert "Double escaped text" in res
-    assert "<blockquote expandable>" in res
+    assert "<blockquote expandable>" not in res
+    assert "&lt;blockquote expandable&gt;Double escaped text&lt;/blockquote&gt;" == res
     assert "&amp;" not in res
 
 # 14. Test Publish Original Image Bypass logic (R3)

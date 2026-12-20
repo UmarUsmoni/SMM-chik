@@ -426,7 +426,7 @@ async def publish_item_background(item_id: int, chat_id: int, message_id: int):
             except Exception as ex:
                 logger.error(f"Failed to adapt item {item_id} on the fly: {ex}")
                 title = item["title"]
-                text = f"<b>{item['title']}</b>"
+                text = f"<b>{publisher._escape_html(item['title'])}</b>"
 
         success = await publisher.publish_post_with_cover(
             title, 
@@ -457,7 +457,7 @@ async def publish_item_background(item_id: int, chat_id: int, message_id: int):
                 await edit_message_text(
                     chat_id, 
                     message_id, 
-                    f"<b>✅ Опубликовано в канал:</b>\n{title}"
+                    f"<b>✅ Опубликовано в канал:</b>\n{publisher._escape_html(title)}"
                 )
         else:
             if chat_id != 0:
@@ -755,7 +755,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                 await edit_message_text(
                     chat_id, 
                     message_id, 
-                    f"<b>❌ В корзине (отклонено модератором):</b>\n{item['title']}"
+                    f"<b>❌ В корзине (отклонено модератором):</b>\n{publisher._escape_html(item['title'])}"
                 )
                 
             elif data.startswith("trash_"):
@@ -771,7 +771,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                 await edit_message_text(
                     chat_id, 
                     message_id, 
-                    f"<b>🗑️ В мусоре:</b>\n{item['title']}"
+                    f"<b>🗑️ В мусоре:</b>\n{publisher._escape_html(item['title'])}"
                 )
                 
             elif data.startswith("gen_"):
