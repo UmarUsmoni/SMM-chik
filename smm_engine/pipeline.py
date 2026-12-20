@@ -85,6 +85,7 @@ class SMMPipeline:
         except Exception as e:
             logger.error(f"Error loading recent items: {e}")
             recent_items = []
+        prepared_recent_items = self.deduplicator.prepare_recent_items(recent_items)
 
         new_items_processed = []
         scored_count = 0
@@ -99,7 +100,9 @@ class SMMPipeline:
                     continue
 
                 # B. Fuzzy title duplicate check
-                duplicate_found = self.deduplicator.find_duplicate(item.title, recent_items)
+                duplicate_found = self.deduplicator.find_duplicate(
+                    item.title, prepared_recent_items=prepared_recent_items
+                )
                 if duplicate_found:
                     summary["duplicates"] += 1
                     # Save to DB as duplicate/rejected directly to prevent re-processing
@@ -131,7 +134,11 @@ class SMMPipeline:
                 scored_count += 1
                 
                 # Update recent items for subsequent comparisons in the same loop
-                recent_items.append({"title": item.title, "url": item.url})
+                new_recent_item = {"title": item.title, "url": item.url}
+                recent_items.append(new_recent_item)
+                prepared_recent_items.extend(
+                    self.deduplicator.prepare_recent_items([new_recent_item])
+                )
                 
             except Exception as e:
                 logger.error(f"Error processing item '{item.title}': {e}")
