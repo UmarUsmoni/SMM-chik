@@ -40,17 +40,9 @@ class TelegramPublisher:
         import re
         import html
         
-        # 1. Normalize by unescaping any pre-escaped HTML characters to get raw text
-        # Run unescape in a loop (up to 3 times) to handle double-escaped HTML entities
-        raw_text = text
-        for _ in range(3):
-            unescaped = html.unescape(raw_text)
-            if unescaped == raw_text:
-                break
-            raw_text = unescaped
-        
-        # Convert Markdown blockquotes (lines starting with "> ") to HTML blockquote tags
+        # 1. Convert Markdown blockquotes (lines starting with "> ") to HTML blockquote tags
         # Collect consecutive "> " lines into a single <blockquote expandable> block
+        raw_text = text
         lines = raw_text.split('\n')
         converted_lines = []
         in_quote = False
@@ -77,10 +69,10 @@ class TelegramPublisher:
         
         # Preprocess HTML lists and line breaks to be compatible with Telegram HTML parse mode
         raw_text = re.sub(r'<br\s*/?>', '\n', raw_text, flags=re.IGNORECASE)
-        raw_text = re.sub(r'<p[^>]*>', '', raw_text, flags=re.IGNORECASE)
+        raw_text = re.sub(r'<p(?:\s[^>]*)?>', '', raw_text, flags=re.IGNORECASE)
         raw_text = re.sub(r'</p>\s*', '\n\n', raw_text, flags=re.IGNORECASE)
         
-        raw_text = re.sub(r'<(ul|ol)[^>]*>', '', raw_text, flags=re.IGNORECASE)
+        raw_text = re.sub(r'<(ul|ol)(?:\s[^>]*)?>', '', raw_text, flags=re.IGNORECASE)
         raw_text = re.sub(r'</(ul|ol)>\s*', '', raw_text, flags=re.IGNORECASE)
         raw_text = re.sub(r'<li>\s*', '▫️ ', raw_text, flags=re.IGNORECASE)
         raw_text = re.sub(r'</li>\s*', '\n', raw_text, flags=re.IGNORECASE)
@@ -101,6 +93,20 @@ class TelegramPublisher:
             '<tg-spoiler>', '</tg-spoiler>',
             '<blockquote>', '</blockquote>'
         }
+        allowed_attributed_patterns = (
+            re.compile(r'<blockquote\s+expandable\s*>'),
+            re.compile(r'<code\s+class=(?:"language-[a-z0-9_+#.-]+"|\'language-[a-z0-9_+#.-]+\')\s*>'),
+            re.compile(r'<pre\s+language=(?:"[a-z0-9_+#.-]+"|\'[a-z0-9_+#.-]+\')\s*>'),
+        )
+
+        def _normalize_and_escape(segment: str) -> str:
+            normalized = segment
+            for _ in range(3):
+                unescaped = html.unescape(normalized)
+                if unescaped == normalized:
+                    break
+                normalized = unescaped
+            return html.escape(normalized)
         
         result = []
         for i, part in enumerate(parts):
@@ -109,21 +115,19 @@ class TelegramPublisher:
                 tag_clean = part.strip().lower()
                 
                 # Check if it's whitelisted
-                is_allowed = False
-                if tag_clean in allowed_tags:
-                    is_allowed = True
-                elif tag_clean.startswith('<a ') or tag_clean.startswith('<code ') or tag_clean.startswith('<pre ') or tag_clean.startswith('<blockquote'):
-                    # Keep complex allowed tags with attributes (e.g. href, language class, or expandable)
-                    is_allowed = True
+                is_allowed = tag_clean in allowed_tags or any(
+                    pattern.fullmatch(tag_clean) for pattern in allowed_attributed_patterns
+                )
                     
                 if is_allowed:
                     result.append(part)
                 else:
                     # Escape unapproved HTML-like structures to render them safely as text
-                    result.append(html.escape(part))
+                    result.append(_normalize_and_escape(part))
             else:
-                # It's text between tags. Escape any HTML characters to protect Telegram HTML parser
-                result.append(html.escape(part))
+                # It's text between tags. Normalize entities and escape to protect Telegram HTML parser
+                # without turning entity-encoded tags into raw markup.
+                result.append(_normalize_and_escape(part))
                 
         return "".join(result)
 
