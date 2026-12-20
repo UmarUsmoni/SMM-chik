@@ -1,3 +1,4 @@
+import asyncio
 import httpx
 import feedparser
 import logging
@@ -20,8 +21,8 @@ class GamersNexusScraper(BaseScraper):
                 headers = {"User-Agent": "Mozilla/5.0"}
                 resp = await client.get(rss_url, headers=headers, timeout=15)
                 if resp.status_code == 200:
-                    # Parse RSS feed content
-                    feed = feedparser.parse(resp.text)
+                    # Parse RSS feed content off the event loop
+                    feed = await asyncio.to_thread(feedparser.parse, resp.text)
                     entries = feed.entries[:limit]
                     
                     for entry in entries:

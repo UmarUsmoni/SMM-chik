@@ -6,6 +6,7 @@ from typing import Dict, Any, Optional
 import google.generativeai as genai
 
 from smm_engine.config import IMGFLIP_USERNAME, IMGFLIP_PASSWORD, GEMINI_API_KEY, GEMINI_MODEL
+from smm_engine.utils.async_offload import run_llm_blocking
 
 logger = logging.getLogger(__name__)
 
@@ -103,12 +104,13 @@ Return ONLY a JSON object:
 """
         try:
             model = genai.GenerativeModel(self.model_name)
-            response = model.generate_content(
+            response = await run_llm_blocking(
+                model.generate_content,
                 prompt,
                 generation_config={
                     "response_mime_type": "application/json",
                     "temperature": 0.9
-                }
+                },
             )
             return json.loads(response.text)
         except Exception as e:

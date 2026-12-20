@@ -4,6 +4,7 @@ from typing import Optional, Dict
 import google.generativeai as genai
 
 from smm_engine.config import GEMINI_API_KEY, GEMINI_MODEL
+from smm_engine.utils.async_offload import run_llm_blocking
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,11 @@ Return ONLY the adapted Russian joke text. No extra text or explanations.
 """
         try:
             model = genai.GenerativeModel(self.model_name)
-            response = model.generate_content(prompt, generation_config={"temperature": 0.8})
+            response = await run_llm_blocking(
+                model.generate_content,
+                prompt,
+                generation_config={"temperature": 0.8},
+            )
             return response.text.strip()
         except Exception as e:
             logger.error(f"Gemini joke adaptation error: {e}")
@@ -98,7 +103,11 @@ Return ONLY the formatted Russian quote. No extra text or explanations.
 """
         try:
             model = genai.GenerativeModel(self.model_name)
-            response = model.generate_content(prompt, generation_config={"temperature": 0.3})
+            response = await run_llm_blocking(
+                model.generate_content,
+                prompt,
+                generation_config={"temperature": 0.3},
+            )
             return response.text.strip()
         except Exception as e:
             logger.error(f"Gemini quote translation error: {e}")
