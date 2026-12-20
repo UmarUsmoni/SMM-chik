@@ -91,10 +91,18 @@ class SMMPipeline:
         max_scores_per_run = 5  # Hard limit to prevent rate limits and save API quota
 
         # 3. Filter and score items
+        try:
+            existing_source_keys, existing_urls = self.db.find_existing_duplicates(scraped_items)
+        except Exception as e:
+            logger.error(f"Error checking existing duplicates: {e}")
+            existing_source_keys, existing_urls = set(), set()
+
         for item in scraped_items:
             try:
                 # A. Exact duplicate check
-                if self.db.is_duplicate(item.source, item.source_id, item.url):
+                if (item.source, item.source_id) in existing_source_keys or (
+                    item.url and item.url in existing_urls
+                ):
                     summary["duplicates"] += 1
                     continue
 
@@ -104,6 +112,9 @@ class SMMPipeline:
                     summary["duplicates"] += 1
                     # Save to DB as duplicate/rejected directly to prevent re-processing
                     self.db.save_news_item(item.source, item.source_id, item.title, item.url, item.raw_data)
+                    existing_source_keys.add((item.source, item.source_id))
+                    if item.url:
+                        existing_urls.add(item.url)
                     continue
 
                 # C. Hard limit on new items scored per run
@@ -115,6 +126,9 @@ class SMMPipeline:
                 item_id = self.db.save_news_item(item.source, item.source_id, item.title, item.url, item.raw_data)
                 if not item_id:
                     continue
+                existing_source_keys.add((item.source, item.source_id))
+                if item.url:
+                    existing_urls.add(item.url)
 
                 # E. Score the news item using Gemini
                 score_res = await self.scorer.score_item(item)
@@ -163,6 +177,7 @@ class SMMPipeline:
             adapted_count = 0
             max_adaptations_per_run = 1  # Only adapt 1 post per run to stay within free quota
             published_any = False
+            is_paused = self.db.get_setting("is_paused", "false") == "true"
  
             # Process candidates according to threshold
             for candidate in all_candidates:
@@ -187,8 +202,6 @@ class SMMPipeline:
                     url=candidate.get("url"),
                     raw_data=raw_data
                 )
-                
-                is_paused = self.db.get_setting("is_paused", "false") == "true"
                 
                 if score >= AUTO_PUBLISH_THRESHOLD and not is_paused and not published_any:
                     # A. Auto-Publish!
