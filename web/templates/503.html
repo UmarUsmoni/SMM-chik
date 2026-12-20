@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>База данных перегружена</title>
+    <style>
+{% include "_theme_tokens.css" %}
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: var(--bg-color, #080a10);
+            color: var(--text-main, #f3f4f6);
+            font-family: sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        main {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+        }
+
+        h1 {
+            color: var(--primary-glow, #eb5e28);
+            margin-bottom: 10px;
+            text-align: center;
+        }
+
+        p {
+            color: var(--text-muted, #9ca3af);
+            max-width: 500px;
+            text-align: center;
+            line-height: 1.6;
+            margin-bottom: 20px;
+        }
+
+        .btn-reload {
+            background: var(--btn-force-bg, linear-gradient(135deg, #c2410c, #9a3412));
+            border: 1px solid transparent;
+            color: var(--btn-text-on-fill, #ffffff);
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 0.95rem;
+            box-shadow: 0 4px 15px rgba(194, 65, 12, 0.35);
+            transition: transform 0.2s;
+        }
+
+        .btn-reload:hover {
+            transform: translateY(-1px);
+        }
+
+        .btn-reload:focus-visible {
+            outline: 3px solid var(--secondary-glow, #00f5d4);
+            outline-offset: 3px;
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>База данных временно недоступна</h1>
+        <p>Сервис данных временно недоступен. Пожалуйста, подождите 15-30 секунд и обновите страницу.</p>
+        <button type="button" class="btn-reload" onclick="window.location.reload()">Обновить страницу 🔄</button>
+    </main>
+</body>
+</html>
