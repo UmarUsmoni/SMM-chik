@@ -879,50 +879,32 @@ async def dashboard_view(request: Request, username: Optional[str] = Depends(aut
         )
     except Exception as e:
         logger.error("Error loading dashboard data (%s)", type(e).__name__)
-        return HTMLResponse(
-            content=f"""
-            <html>
-                <head>
-                    <title>База данных перегружена</title>
-                    <meta charset="utf-8">
-                    <style>
-                        body {{
-                            background-color: #0d0f14;
-                            color: #f4f5f6;
-                            font-family: sans-serif;
-                            display: flex;
-                            flex-direction: column;
-                            align-items: center;
-                            justify-content: center;
-                            height: 100vh;
-                            margin: 0;
-                            padding: 20px;
-                        }}
-                        h1 {{ color: #eb5e28; margin-bottom: 10px; text-align: center; }}
-                        p {{ color: #8b9bb4; max-width: 500px; text-align: center; line-height: 1.6; margin-bottom: 20px; }}
-                        button {{
-                            background: linear-gradient(135deg, #eb5e28, #d85724);
-                            border: none;
-                            color: white;
-                            padding: 12px 24px;
-                            border-radius: 8px;
-                            cursor: pointer;
-                            font-weight: bold;
-                            box-shadow: 0 4px 15px rgba(235, 94, 40, 0.3);
-                            transition: transform 0.2s;
-                        }}
-                        button:hover {{ transform: translateY(-1px); }}
-                    </style>
-                </head>
-                <body>
-                    <h1>База данных временно недоступна</h1>
-                    <p>Сервис данных временно недоступен. Пожалуйста, подождите 15-30 секунд и обновите страницу.</p>
-                    <button onclick="window.location.reload()">Обновить страницу 🔄</button>
-                </body>
-            </html>
-            """,
-            status_code=503
-        )
+        try:
+            return templates.TemplateResponse(
+                request=request,
+                name="503.html",
+                context={},
+                status_code=503,
+            )
+        except Exception as template_err:
+            logger.error("Error rendering 503 template (%s)", type(template_err).__name__)
+            return HTMLResponse(
+                content=(
+                    "<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+                    "<title>База данных перегружена</title></head>"
+                    "<body style=\"background:#080a10;color:#f3f4f6;font-family:sans-serif;"
+                    "display:flex;flex-direction:column;align-items:center;justify-content:center;"
+                    "min-height:100vh;margin:0;padding:20px;text-align:center;\">"
+                    "<h1 style=\"color:#eb5e28;\">База данных временно недоступна</h1>"
+                    "<p style=\"color:#9ca3af;max-width:500px;\">"
+                    "Сервис данных временно недоступен. Пожалуйста, подождите 15-30 секунд и обновите страницу.</p>"
+                    "<button type=\"button\" onclick=\"window.location.reload()\" "
+                    "style=\"background:linear-gradient(135deg,#c2410c,#9a3412);color:#ffffff;"
+                    "border:none;padding:12px 24px;border-radius:8px;cursor:pointer;font-weight:bold;\">"
+                    "Обновить страницу 🔄</button></body></html>"
+                ),
+                status_code=503,
+            )
 
 class TogglePauseReq(BaseModel):
     active: bool

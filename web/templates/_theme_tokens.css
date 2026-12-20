@@ -1,0 +1,80 @@
+        :root {
+            --bg-color: #080a10;
+            --panel-bg: rgba(13, 17, 28, 0.7);
+            --panel-bg-hover: rgba(18, 24, 38, 0.85);
+            --border-color: rgba(255, 255, 255, 0.05);
+            --border-glow: rgba(235, 94, 40, 0.25);
+
+            --primary-glow: #eb5e28;
+            --primary-glow-rgb: 235, 94, 40;
+            --secondary-glow: #00f5d4;
+            --secondary-glow-rgb: 0, 245, 212;
+
+            --text-main: #f3f4f6;
+            --text-muted: #9ca3af;
+            --text-dark: #6b7280;
+
+            --accent-green: #10b981;
+            --accent-green-rgb: 16, 185, 129;
+            --accent-red: #ef4444;
+            --accent-red-rgb: 239, 68, 68;
+
+            /* WCAG 2.2 AA contrast-safe interactive button tokens (G18) */
+            --btn-text-on-fill: #ffffff;
+            --btn-force-start: #c2410c;
+            --btn-force-end: #9a3412;
+            --btn-force-bg: linear-gradient(135deg, #c2410c, #9a3412);
+            --btn-approve-hover-bg: #047857;
+            --btn-reject-hover-bg: #b91c1c;
+
+            /* WCAG 2.2 AA contrast-safe archived item tokens */
+            --archived-surface-bg: #101522;
+            --archived-text: #9ca3af;
+            --archived-score-bg: rgba(239, 68, 68, 0.14);
+            --archived-score-border: rgba(248, 113, 113, 0.35);
+            --archived-score-text: #f87171;
+
+            /* WCAG 2.2 AA non-text contrast toggle tokens (G209) */
+            --slider-track-bg: #1e293b;
+            --slider-track-border: #64748b;
+            --slider-knob-bg: #e2e8f0;
+            --slider-checked-bg: #c2410c;
+            --slider-checked-border: #fb923c;
+            --slider-checked-knob-bg: #ffffff;
+
+            --card-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+
+        @media (forced-colors: active) {
+            .btn,
+            .btn-reload {
+                border: 2px solid ButtonText;
+            }
+
+            .btn:hover,
+            .btn:focus-visible,
+            .btn-reload:hover,
+            .btn-reload:focus-visible {
+                border-color: Highlight;
+                outline: 2px solid Highlight;
+            }
+
+            .slider {
+                forced-color-adjust: none;
+                background-color: Canvas;
+                border: 2px solid ButtonText;
+            }
+
+            .slider:before {
+                background-color: ButtonText;
+            }
+
+            input:checked + .slider {
+                background-color: Highlight;
+                border-color: Highlight;
+            }
+
+            input:checked + .slider:before {
+                background-color: Canvas;
+            }
+        }

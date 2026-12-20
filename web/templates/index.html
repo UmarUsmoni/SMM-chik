@@ -13,29 +13,7 @@
         crossorigin="anonymous"
     ></script>
     <style>
-        :root {
-            --bg-color: #080a10;
-            --panel-bg: rgba(13, 17, 28, 0.7);
-            --panel-bg-hover: rgba(18, 24, 38, 0.85);
-            --border-color: rgba(255, 255, 255, 0.05);
-            --border-glow: rgba(235, 94, 40, 0.25);
-            
-            --primary-glow: #eb5e28;
-            --primary-glow-rgb: 235, 94, 40;
-            --secondary-glow: #00f5d4;
-            --secondary-glow-rgb: 0, 245, 212;
-            
-            --text-main: #f3f4f6;
-            --text-muted: #9ca3af;
-            --text-dark: #6b7280;
-            
-            --accent-green: #10b981;
-            --accent-green-rgb: 16, 185, 129;
-            --accent-red: #ef4444;
-            --accent-red-rgb: 239, 68, 68;
-            
-            --card-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-        }
+{% include "_theme_tokens.css" %}
 
         * {
             box-sizing: border-box;
@@ -259,8 +237,8 @@
             position: absolute;
             cursor: pointer;
             top: 0; left: 0; right: 0; bottom: 0;
-            background-color: rgba(255,255,255,0.08);
-            border: 1px solid rgba(255,255,255,0.05);
+            background-color: var(--slider-track-bg, #1e293b);
+            border: 1.5px solid var(--slider-track-border, #64748b);
             transition: .3s cubic-bezier(0.16, 1, 0.3, 1);
             border-radius: 34px;
         }
@@ -270,22 +248,22 @@
             content: "";
             height: 22px;
             width: 22px;
-            left: 3px;
-            bottom: 3px;
-            background-color: #a0aec0;
+            left: 2.5px;
+            bottom: 2.5px;
+            background-color: var(--slider-knob-bg, #e2e8f0);
             transition: .3s cubic-bezier(0.16, 1, 0.3, 1);
             border-radius: 50%;
         }
 
         input:checked + .slider {
-            background-color: rgba(235, 94, 40, 0.15);
-            border-color: rgba(235, 94, 40, 0.3);
+            background-color: var(--slider-checked-bg, #c2410c);
+            border-color: var(--slider-checked-border, #fb923c);
         }
 
         input:checked + .slider:before {
             transform: translateX(26px);
-            background-color: var(--primary-glow);
-            box-shadow: 0 0 10px rgba(235, 94, 40, 0.5);
+            background-color: var(--slider-checked-knob-bg, #ffffff);
+            box-shadow: 0 0 10px rgba(194, 65, 12, 0.5);
         }
 
         /* Layout Grid */
@@ -361,6 +339,36 @@
         .queue-item.fade-out {
             opacity: 0;
             transform: scale(0.96) translateY(12px);
+        }
+
+        .queue-item--archived {
+            background: var(--archived-surface-bg, #101522);
+            border-color: rgba(255, 255, 255, 0.08);
+        }
+
+        .queue-item--archived:hover {
+            background: var(--archived-surface-bg, #101522);
+            border-color: rgba(255, 255, 255, 0.14);
+        }
+
+        .queue-item--archived .queue-title {
+            text-decoration: line-through;
+            color: var(--archived-text, #9ca3af);
+            font-size: 1.05rem;
+        }
+
+        .queue-item--archived .queue-meta {
+            color: var(--archived-text, #9ca3af);
+        }
+
+        .queue-item--archived .queue-score {
+            background: var(--archived-score-bg, rgba(239, 68, 68, 0.14));
+            border: 1px solid var(--archived-score-border, rgba(248, 113, 113, 0.35));
+            color: var(--archived-score-text, #f87171);
+        }
+
+        .queue-item--archived .archived-reason {
+            color: #ffb703;
         }
 
         .queue-header {
@@ -463,9 +471,9 @@
             color: var(--accent-green);
         }
         .btn-approve:hover {
-            background: var(--accent-green);
-            color: #fff;
-            box-shadow: 0 4px 20px rgba(16, 185, 129, 0.3);
+            background: var(--btn-approve-hover-bg, #047857);
+            color: var(--btn-text-on-fill, #ffffff);
+            box-shadow: 0 4px 20px rgba(4, 120, 87, 0.35);
         }
 
         .btn-reject { 
@@ -474,17 +482,18 @@
             color: var(--accent-red);
         }
         .btn-reject:hover {
-            background: var(--accent-red);
-            color: #fff;
-            box-shadow: 0 4px 20px rgba(239, 68, 68, 0.3);
+            background: var(--btn-reject-hover-bg, #b91c1c);
+            color: var(--btn-text-on-fill, #ffffff);
+            box-shadow: 0 4px 20px rgba(185, 28, 28, 0.35);
         }
 
         .btn-force { 
-            background: linear-gradient(135deg, var(--primary-glow), #d85724); 
-            box-shadow: 0 4px 20px rgba(235, 94, 40, 0.25);
+            background: var(--btn-force-bg, linear-gradient(135deg, #c2410c, #9a3412)); 
+            color: var(--btn-text-on-fill, #ffffff);
+            box-shadow: 0 4px 20px rgba(194, 65, 12, 0.3);
         }
         .btn-force:hover {
-            box-shadow: 0 6px 24px rgba(235, 94, 40, 0.35);
+            box-shadow: 0 6px 24px rgba(194, 65, 12, 0.4);
         }
 
         .btn-secondary {
@@ -769,15 +778,15 @@
                     <p style="color: var(--text-muted); text-align: center; padding: 2rem;">Архив пуст.</p>
                 {% else %}
                     {% for item in rejected_items %}
-                        <div class="queue-item" style="opacity: 0.65; background: rgba(255,255,255,0.005);">
+                        <div class="queue-item queue-item--archived">
                             <div class="queue-header">
-                                <span class="queue-title" style="text-decoration: line-through; color: var(--text-muted); font-size: 1.05rem;">{{ item.title }}</span>
-                                <span class="queue-score" style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.2); color: var(--accent-red);">{{ item.score }}/100</span>
+                                <span class="queue-title">{{ item.title }}</span>
+                                <span class="queue-score">{{ item.score }}/100</span>
                             </div>
                             <div class="queue-meta">
                                 <span>Источник: <strong>{{ item.source }}</strong></span>
-                                <span style="opacity: 0.3;">•</span>
-                                <span>Причина отсева: <strong style="color: #ffb703;">{{ item.score_reason }}</strong></span>
+                                <span aria-hidden="true">•</span>
+                                <span>Причина отсева: <strong class="archived-reason">{{ item.score_reason }}</strong></span>
                             </div>
                             {% if item.url %}
                             {% set safe_url = item.url | safe_external_url %}
