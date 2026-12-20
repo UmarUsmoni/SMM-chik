@@ -19,6 +19,11 @@ from smm_engine.config import TELEGRAM_BOT_TOKEN
 from smm_engine.storage.database import DatabaseManager
 from smm_engine.publishers.telegram_pub import TelegramPublisher
 from smm_engine.pipeline import SMMPipeline
+from smm_engine.utils.async_offload import (
+    run_db_blocking,
+    run_llm_blocking,
+    run_media_blocking,
+)
 
 import collections
 
@@ -86,7 +91,7 @@ async def scheduler_loop():
     
     while True:
         try:
-            last_run_str = db.get_setting("last_pipeline_run")
+            last_run_str = await run_db_blocking(db.get_setting, "last_pipeline_run")
             if last_run_str:
                 try:
                     last_run = datetime.fromisoformat(last_run_str)
@@ -102,7 +107,7 @@ async def scheduler_loop():
                     logger.error(f"Scheduler: Error parsing last run timestamp: {ex}")
             
             logger.info("Scheduler: Triggering auto-pipeline run...")
-            db.set_setting("last_pipeline_run", datetime.now(timezone.utc).isoformat())
+            await run_db_blocking(db.set_setting, "last_pipeline_run", datetime.now(timezone.utc).isoformat())
             await run_pipeline_task()
         except Exception as exc:
             logger.error("Scheduled pipeline failed (%s)", type(exc).__name__)
@@ -158,11 +163,11 @@ async def lifespan(app: FastAPI):
             pass
 
 async def database_request_scope():
-    """Close the context-local database connection in the request task itself."""
+    """Close any context-local database connection in the request scope."""
     try:
         yield
     finally:
-        db.close_current()
+        await run_db_blocking(db.close_current)
 
 
 app = FastAPI(
@@ -369,7 +374,7 @@ async def publish_item_background(item_id: int, chat_id: int, message_id: int):
         active_publishing_ids.add(item_id)
         
     try:
-        item = db.get_by_id(item_id)
+        item = await run_db_blocking(db.get_by_id, item_id)
         if not item:
             logger.error(f"Item {item_id} not found in database for background publishing.")
             return
@@ -420,7 +425,13 @@ async def publish_item_background(item_id: int, chat_id: int, message_id: int):
                     text = adapted["text"]
                     if title.strip().lower() == "none" or text.strip().lower() == "none":
                         raise Exception("Adapter returned literal 'None' string")
-                    db.save_adapted_content(item_id, title, text, status=item["status"])
+                    await run_db_blocking(
+                        db.save_adapted_content,
+                        item_id,
+                        title,
+                        text,
+                        status=item["status"],
+                    )
                 else:
                     raise Exception("Adapter returned empty content")
             except Exception as ex:
@@ -438,7 +449,7 @@ async def publish_item_background(item_id: int, chat_id: int, message_id: int):
             # Record the primary Telegram side effect before optional channels.
             # Otherwise a Threads outage can leave the item pending and cause a
             # duplicate Telegram post on retry.
-            db.mark_published(item_id)
+            await run_db_blocking(db.mark_published, item_id)
 
             try:
                 from smm_engine.publishers.threads_pub import ThreadsPublisher
@@ -476,7 +487,7 @@ async def publish_item_background(item_id: int, chat_id: int, message_id: int):
     finally:
         async with publishing_lock:
             active_publishing_ids.discard(item_id)
-        db.close_current()
+        await run_db_blocking(db.close_current)
 
 
 
@@ -543,7 +554,7 @@ async def run_pipeline_task():
     finally:
         async with pipeline_lock:
             pipeline_running = False
-        db.close_current()
+        await run_db_blocking(db.close_current)
 
 @app.post("/webhook")
 async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
@@ -600,7 +611,8 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             chat_id = message["chat"]["id"]
             text = message.get("text", "")
             
-            if not is_authorized_telegram_chat(
+            if not await run_db_blocking(
+                is_authorized_telegram_chat,
                 chat_id,
                 allow_development_bootstrap=text.startswith("/"),
             ):
@@ -623,9 +635,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                 
             elif text == "/status":
                 # Get stats from database
-                stats = db.get_stats()
+                stats = await run_db_blocking(db.get_stats)
                 
-                is_paused = db.get_setting("is_paused", "false") == "true"
+                is_paused = (await run_db_blocking(db.get_setting, "is_paused", "false")) == "true"
                 pause_status = "⏸️ ПРИОСТАНОВЛЕНА (все посты в очередь)" if is_paused else "▶️ АКТИВНА (85+ публикуются авто)"
                 
                 stats_msg = (
@@ -639,16 +651,16 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                 await send_bot_message(chat_id, stats_msg)
                 
             elif text == "/pause":
-                db.set_setting("is_paused", "true")
+                await run_db_blocking(db.set_setting, "is_paused", "true")
                 await send_bot_message(chat_id, "<b>⏸️ Автопубликация приостановлена.</b> Теперь все посты с рейтингом 70+ будут направляться в очередь на модерацию.")
                 
             elif text == "/resume":
-                db.set_setting("is_paused", "false")
+                await run_db_blocking(db.set_setting, "is_paused", "false")
                 await send_bot_message(chat_id, "<b>▶️ Автопубликация возобновлена.</b> Посты с рейтингом 85+ будут публиковаться автоматически.")
                 
             elif text == "/queue":
                 # Retrieve pending review items
-                pending = db.get_queue(status='pending_review', limit=5)
+                pending = await run_db_blocking(db.get_queue, status='pending_review', limit=5)
                 if not pending:
                     await send_bot_message(chat_id, "<b>Очередь пуста!</b> Постов на модерации нет. 🏖️")
                     return {"status": "ok"}
@@ -689,7 +701,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                 )
 
             elif text == "/reset CONFIRM":
-                db.clear_all_news()
+                await run_db_blocking(db.clear_all_news)
                 await send_bot_message(chat_id, "<b>🧹 База данных новостей очищена!</b> Теперь вы можете запустить <code>/force</code> для повторного парсинга и тестирования.")
                 
             elif text == "/test_image":
@@ -723,13 +735,13 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             message_id = cb["message"]["message_id"]
             data = cb.get("data", "")
 
-            if not is_authorized_telegram_chat(chat_id):
+            if not await run_db_blocking(is_authorized_telegram_chat, chat_id):
                 logger.warning("Ignored Telegram callback from an unauthorized chat")
                 return {"status": "ignored"}
             
             if data.startswith("approve_"):
                 item_id = int(data.split("_")[1])
-                item = db.get_by_id(item_id)
+                item = await run_db_blocking(db.get_by_id, item_id)
                 
                 if not item:
                     await answer_callback_query(cb_id, "Новость не найдена в базе!")
@@ -744,14 +756,20 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                     
             elif data.startswith("reject_"):
                 item_id = int(data.split("_")[1])
-                item = db.get_by_id(item_id)
+                item = await run_db_blocking(db.get_by_id, item_id)
                 
                 if not item:
                     await answer_callback_query(cb_id, "Новость не найдена!")
                     return {"status": "ok"}
                     
                 await answer_callback_query(cb_id, "Перенесено в корзину.")
-                db.update_scoring(item_id, item["score"], item["score_reason"], status='rejected')
+                await run_db_blocking(
+                    db.update_scoring,
+                    item_id,
+                    item["score"],
+                    item["score_reason"],
+                    status='rejected',
+                )
                 await edit_message_text(
                     chat_id, 
                     message_id, 
@@ -760,14 +778,20 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                 
             elif data.startswith("trash_"):
                 item_id = int(data.split("_")[1])
-                item = db.get_by_id(item_id)
+                item = await run_db_blocking(db.get_by_id, item_id)
                 
                 if not item:
                     await answer_callback_query(cb_id, "Новость не найдена!")
                     return {"status": "ok"}
                     
                 await answer_callback_query(cb_id, "Удалено в мусор.")
-                db.update_scoring(item_id, item["score"], item["score_reason"], status='trash')
+                await run_db_blocking(
+                    db.update_scoring,
+                    item_id,
+                    item["score"],
+                    item["score_reason"],
+                    status='trash',
+                )
                 await edit_message_text(
                     chat_id, 
                     message_id, 
@@ -792,7 +816,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                 
                 # Generate image
                 from smm_engine.media.image_handler import ImageGenerator
-                img_gen = ImageGenerator()
+                img_gen = await run_media_blocking(ImageGenerator)
                 img_path = None
                 
                 try:
@@ -809,19 +833,19 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                     # Send the generated image
                     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
                     try:
+                        photo_bytes = await run_media_blocking(img_path.read_bytes)
                         async with httpx.AsyncClient() as client:
-                            with open(img_path, "rb") as f:
-                                resp = await client.post(
-                                    url,
-                                    data={"chat_id": chat_id, "caption": f"✅ {generator}\nПромпт: {prompt[:200]}"},
-                                    files={"photo": f},
-                                    timeout=45
+                            resp = await client.post(
+                                url,
+                                data={"chat_id": chat_id, "caption": f"✅ {generator}\nПромпт: {prompt[:200]}"},
+                                files={"photo": (img_path.name, photo_bytes)},
+                                timeout=45
+                            )
+                            if resp.status_code != 200:
+                                await send_bot_message(
+                                    chat_id,
+                                    "❌ Telegram отклонил тестовое изображение.",
                                 )
-                                if resp.status_code != 200:
-                                    await send_bot_message(
-                                        chat_id,
-                                        "❌ Telegram отклонил тестовое изображение.",
-                                    )
                     except Exception as exc:
                         logger.error(
                             "Test image delivery failed (%s)",
@@ -850,14 +874,14 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
 async def dashboard_view(request: Request, username: Optional[str] = Depends(authenticate_dashboard)):
     """Renders the HTML Dashboard"""
     try:
-        # Fetch stats
-        stats = db.get_stats()
+        # Fetch stats off the event loop
+        stats = await run_db_blocking(db.get_stats)
 
-        is_paused = db.get_setting("is_paused", "false") == "true"
-        queue_items = db.get_queue(status='pending_review', limit=15)
-        rejected_items = db.get_queue(status='rejected', limit=10)
+        is_paused = (await run_db_blocking(db.get_setting, "is_paused", "false")) == "true"
+        queue_items = await run_db_blocking(db.get_queue, status='pending_review', limit=15)
+        rejected_items = await run_db_blocking(db.get_queue, status='rejected', limit=10)
         
-        chart_data = db.get_publication_stats()
+        chart_data = await run_db_blocking(db.get_publication_stats)
         if not chart_data:
             from datetime import datetime, timedelta
             chart_data = [{"date": (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d"), "count": 0} for i in range(6, -1, -1)]
@@ -931,7 +955,7 @@ class TogglePauseReq(BaseModel):
 async def api_toggle_pause(req: TogglePauseReq, username: Optional[str] = Depends(authenticate_dashboard)):
     """API endpoint to toggle auto-publishing state"""
     # If active (checked), then is_paused is False
-    db.set_setting("is_paused", "false" if req.active else "true")
+    await run_db_blocking(db.set_setting, "is_paused", "false" if req.active else "true")
     return {"status": "ok", "is_paused": not req.active}
 
 class ModerateReq(BaseModel):
@@ -944,7 +968,7 @@ class ConfirmActionReq(BaseModel):
 @app.post("/api/moderate/{item_id}")
 async def api_moderate_item(item_id: int, req: ModerateReq, background_tasks: BackgroundTasks, username: Optional[str] = Depends(authenticate_dashboard)):
     """API endpoint to approve/reject an item from dashboard"""
-    item = db.get_by_id(item_id)
+    item = await run_db_blocking(db.get_by_id, item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
         
@@ -955,10 +979,22 @@ async def api_moderate_item(item_id: int, req: ModerateReq, background_tasks: Ba
         background_tasks.add_task(publish_item_background, item_id, 0, 0)
         return {"status": "ok", "action": "publishing_started"}
     elif req.action == "reject":
-        db.update_scoring(item_id, item["score"], item["score_reason"], status='rejected')
+        await run_db_blocking(
+            db.update_scoring,
+            item_id,
+            item["score"],
+            item["score_reason"],
+            status='rejected',
+        )
         return {"status": "ok", "action": "rejected"}
     elif req.action == "trash":
-        db.update_scoring(item_id, item["score"], item["score_reason"], status='trash')
+        await run_db_blocking(
+            db.update_scoring,
+            item_id,
+            item["score"],
+            item["score_reason"],
+            status='trash',
+        )
         return {"status": "ok", "action": "trash"}
         
     raise HTTPException(status_code=400, detail="Invalid action")
@@ -974,19 +1010,24 @@ async def api_force_pipeline(req: ConfirmActionReq, background_tasks: Background
 @app.post("/api/clear-db")
 async def api_clear_db(req: ConfirmActionReq, username: Optional[str] = Depends(authenticate_dashboard)):
     """API endpoint to clear database for testing duplicate re-scraping"""
-    db.clear_all_news()
+    await run_db_blocking(db.clear_all_news)
     return {"status": "ok", "message": "Database cleared"}
+
+def _fetch_gemini_model_names(api_key: str) -> list[str]:
+    import google.generativeai as genai
+
+    genai.configure(api_key=api_key)
+    return [m.name for m in genai.list_models()]
+
 
 @app.get("/api/test-models")
 async def test_models(username: Optional[str] = Depends(authenticate_dashboard)):
-    import google.generativeai as genai
     from smm_engine.config import GEMINI_API_KEY
     if not GEMINI_API_KEY:
         return {"error": "GEMINI_API_KEY is not configured"}
     try:
-        genai.configure(api_key=GEMINI_API_KEY)
-        models = genai.list_models()
-        return {"models": [m.name for m in models]}
+        model_names = await run_llm_blocking(_fetch_gemini_model_names, GEMINI_API_KEY)
+        return {"models": model_names}
     except Exception as exc:
         logger.warning("Model connectivity check failed (%s)", type(exc).__name__)
         return JSONResponse(
@@ -1040,7 +1081,7 @@ def health_check():
 @app.get("/readyz")
 async def readiness_check():
     try:
-        database_ok = db.ping()
+        database_ok = await run_db_blocking(db.ping)
     except Exception as exc:
         logger.error("Database readiness check failed (%s)", type(exc).__name__)
         database_ok = False

@@ -1,5 +1,7 @@
+import copy
 import httpx
 import logging
+import threading
 import yaml
 import asyncio
 import re
@@ -8,6 +10,7 @@ from pathlib import Path
 from typing import Optional, Any
 from uuid import uuid4
 from smm_engine.config import BASE_DIR
+from smm_engine.utils.async_offload import run_media_blocking
 from smm_engine.utils.network import fetch_public_http
 
 logger = logging.getLogger(__name__)
@@ -15,6 +18,10 @@ logger = logging.getLogger(__name__)
 MAX_DOWNLOADED_IMAGE_PIXELS = 40_000_000
 
 class ImageGenerator:
+    _cache_lock = threading.Lock()
+    _font_cache: dict[str, Path] = {}
+    _theme_cache: dict[tuple[str, int], dict] = {}
+
     def __init__(self):
         self.temp_dir = BASE_DIR / "temp_media"
         self.temp_dir.mkdir(exist_ok=True)
@@ -56,6 +63,12 @@ class ImageGenerator:
 
     def _setup_font(self) -> Path:
         """Returns the path to a Cyrillic-capable font with robust fallback chain."""
+        cache_key = str(self.temp_dir)
+        with ImageGenerator._cache_lock:
+            cached = ImageGenerator._font_cache.get(cache_key)
+            if cached and cached.exists():
+                return cached
+
         # 1. Try bundled fonts (RussoOne, Montserrat)
         candidates = [
             Path(__file__).resolve().parent.parent.parent / "fonts" / "RussoOne-Regular.ttf",
@@ -68,6 +81,8 @@ class ImageGenerator:
                     test_font = ImageFont.truetype(str(font_file), 42)
                     test_font.getlength("Привет")
                     logger.info(f"Using bundled font: {font_file}")
+                    with ImageGenerator._cache_lock:
+                        ImageGenerator._font_cache[cache_key] = font_file
                     return font_file
                 except Exception as e:
                     logger.warning(f"Bundled font {font_file} exists but failed validation: {e}")
@@ -91,6 +106,8 @@ class ImageGenerator:
                     test_font = ImageFont.truetype(str(font_file), 42)
                     test_font.getlength("Привет")
                     logger.info(f"Using system font: {font_file}")
+                    with ImageGenerator._cache_lock:
+                        ImageGenerator._font_cache[cache_key] = font_file
                     return font_file
                 except Exception:
                     continue
@@ -115,6 +132,8 @@ class ImageGenerator:
             try:
                 test_font = ImageFont.truetype(str(temp_font), 42)
                 test_font.getlength("Привет")
+                with ImageGenerator._cache_lock:
+                    ImageGenerator._font_cache[cache_key] = temp_font
                 return temp_font
             except Exception as e:
                 logger.warning(f"Downloaded Roboto-Bold failed validation: {e}")
@@ -127,10 +146,19 @@ class ImageGenerator:
         theme_path = BASE_DIR / "themes" / f"{BRANDING_THEME}.yaml"
         if theme_path.exists():
             try:
+                mtime_ns = theme_path.stat().st_mtime_ns
+                cache_key = (str(theme_path), mtime_ns)
+                with ImageGenerator._cache_lock:
+                    cached = ImageGenerator._theme_cache.get(cache_key)
+                if cached is not None:
+                    return copy.deepcopy(cached)
+
                 with open(theme_path, "r", encoding="utf-8") as f:
                     data = yaml.safe_load(f)
                     if data:
                         logger.info(f"Loaded branding theme: {data.get('name', 'Unnamed')}")
+                        with ImageGenerator._cache_lock:
+                            ImageGenerator._theme_cache[cache_key] = copy.deepcopy(data)
                         return data
             except Exception as e:
                 logger.error(f"Failed to load theme from {theme_path}: {e}")
@@ -168,6 +196,35 @@ class ImageGenerator:
         }
 
 
+    @staticmethod
+    def _save_and_verify_image(img_path: Path, content: bytes, *, check_pixel_limit: bool = False) -> None:
+        with open(img_path, "wb") as f:
+            f.write(content)
+        if check_pixel_limit:
+            with Image.open(img_path) as downloaded_image:
+                width, height = downloaded_image.size
+                if (
+                    width <= 0
+                    or height <= 0
+                    or width * height > MAX_DOWNLOADED_IMAGE_PIXELS
+                ):
+                    raise ValueError("downloaded image dimensions are unsafe")
+                downloaded_image.verify()
+        else:
+            test_img = Image.open(img_path)
+            test_img.verify()
+
+    def _save_procedural_fallback(self, vertical: bool) -> Path:
+        width, height = (720, 1280) if vertical else (1080, 1080)
+        colors = self.theme.get("colors", {})
+        img = self._generate_procedural_background(width, height, colors)
+        fallback_path = self._temp_path(
+            "procedural_fallback_v.jpg" if vertical else "procedural_fallback.jpg"
+        )
+        final_img = img.convert("RGB")
+        final_img.save(fallback_path, "JPEG", quality=95)
+        return fallback_path
+
     async def generate_hf_background(self, keywords: str, vertical: bool = False, retries: int = 2) -> Path:
         """Generates background using Hugging Face Serverless Inference API with retry."""
         from smm_engine.config import HUGGINGFACE_API_KEY
@@ -198,11 +255,8 @@ class ImageGenerator:
                     if resp.status_code == 200:
                         content_type = resp.headers.get("content-type", "").lower()
                         if "image" in content_type or "octet-stream" in content_type or len(resp.content) > 10000:
-                            with open(img_path, "wb") as f:
-                                f.write(resp.content)
                             try:
-                                test_img = Image.open(img_path)
-                                test_img.verify()
+                                await run_media_blocking(self._save_and_verify_image, img_path, resp.content)
                                 logger.info("Hugging Face image validated successfully")
                                 return img_path
                             except Exception as e:
@@ -250,11 +304,8 @@ class ImageGenerator:
                         # Check content-type to avoid HTML error pages
                         content_type = resp.headers.get("content-type", "").lower()
                         if "image" in content_type or "octet-stream" in content_type:
-                            with open(img_path, "wb") as f:
-                                f.write(resp.content)
                             try:
-                                test_img = Image.open(img_path)
-                                test_img.verify()
+                                await run_media_blocking(self._save_and_verify_image, img_path, resp.content)
                                 logger.info("Successfully generated background via Pollinations.ai")
                                 return img_path
                             except Exception as e:
@@ -302,10 +353,10 @@ class ImageGenerator:
                 resp = await client.post(api_url, headers=headers, json=payload, timeout=45)
                 if resp.status_code == 200:
                     content_type = resp.headers.get("content-type", "")
+                    img_bytes = None
                     if "image" in content_type:
                         # Direct image bytes
-                        with open(img_path, "wb") as f:
-                            f.write(resp.content)
+                        img_bytes = resp.content
                     elif "json" in content_type:
                         # JSON response with base64 image
                         import json, base64
@@ -314,8 +365,6 @@ class ImageGenerator:
                             result = data["result"]
                             if isinstance(result, dict) and "image" in result:
                                 img_bytes = base64.b64decode(result["image"])
-                                with open(img_path, "wb") as f:
-                                    f.write(img_bytes)
                             else:
                                 logger.warning(f"Cloudflare unexpected result structure: {list(data.keys())}")
                                 return None
@@ -325,16 +374,14 @@ class ImageGenerator:
                     else:
                         # Try saving as-is (could be raw image bytes without proper content-type)
                         if len(resp.content) > 1000:
-                            with open(img_path, "wb") as f:
-                                f.write(resp.content)
+                            img_bytes = resp.content
                         else:
                             logger.warning(f"Cloudflare response too small: {len(resp.content)} bytes")
                             return None
                     
-                    # Validate the saved file is actually an image
+                    # Validate the saved file is actually an image off the event loop
                     try:
-                        test_img = Image.open(img_path)
-                        test_img.verify()
+                        await run_media_blocking(self._save_and_verify_image, img_path, img_bytes)
                         logger.info("Successfully generated background via Cloudflare Workers AI")
                         return img_path
                     except Exception as e:
@@ -370,15 +417,7 @@ class ImageGenerator:
         
         # 4. Fallback to procedural gradient
         logger.info("All AI generators failed. Generating procedural gradient fallback...")
-        width, height = (720, 1280) if vertical else (1080, 1080)
-        colors = self.theme.get("colors", {})
-        img = self._generate_procedural_background(width, height, colors)
-        fallback_path = self._temp_path(
-            "procedural_fallback_v.jpg" if vertical else "procedural_fallback.jpg"
-        )
-        final_img = img.convert("RGB")
-        final_img.save(fallback_path, "JPEG", quality=95)
-        return fallback_path
+        return await run_media_blocking(self._save_procedural_fallback, vertical)
 
     async def download_image(self, url: str) -> Optional[Path]:
         """Downloads a specific image URL to use as cover background"""
@@ -393,18 +432,12 @@ class ImageGenerator:
                     max_bytes=15 * 1024 * 1024,
                 )
                 if resp.status_code == 200:
-                    with open(img_path, "wb") as f:
-                        f.write(resp.content)
-
-                    with Image.open(img_path) as downloaded_image:
-                        width, height = downloaded_image.size
-                        if (
-                            width <= 0
-                            or height <= 0
-                            or width * height > MAX_DOWNLOADED_IMAGE_PIXELS
-                        ):
-                            raise ValueError("downloaded image dimensions are unsafe")
-                        downloaded_image.verify()
+                    await run_media_blocking(
+                        self._save_and_verify_image,
+                        img_path,
+                        resp.content,
+                        check_pixel_limit=True,
+                    )
                     logger.info("Successfully downloaded news cover background.")
                     return img_path
                 else:

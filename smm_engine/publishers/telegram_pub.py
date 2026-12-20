@@ -546,7 +546,8 @@ Keywords:"""
         """Generates a branded cover image (using the news article's actual image if available) and publishes it"""
         try:
             from smm_engine.media.image_handler import ImageGenerator
-            img_gen = ImageGenerator()
+            from smm_engine.utils.async_offload import run_media_blocking
+            img_gen = await run_media_blocking(ImageGenerator)
             
             bg_path = None
             image_url = None
@@ -583,7 +584,7 @@ Keywords:"""
             cover_title = await self._generate_cover_title(title, text)
             
             # 6. Render final cover using the background
-            cover_path = img_gen.create_cover(cover_title, bg_path)
+            cover_path = await run_media_blocking(img_gen.create_cover, cover_title, bg_path)
             
             if cover_path and cover_path.exists():
                 success = await self.publish_photo(title, text, str(cover_path))

@@ -1,13 +1,19 @@
+import asyncio
+import inspect
 import os
 import json
 import logging
-import subprocess
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 import google.generativeai as genai
 
 from smm_engine.config import BASE_DIR, GEMINI_API_KEY, GEMINI_MODEL
 from smm_engine.media.image_handler import ImageGenerator
+from smm_engine.utils.async_offload import (
+    get_media_semaphore,
+    run_llm_blocking,
+    run_media_blocking,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +49,12 @@ class VideoGenerator:
                 bg_path = await self.image_gen.generate_ai_background(bg_keywords, vertical=True)
                 
                 # Create vertical slide frame using the new create_slide method
-                slide_img = self.image_gen.create_slide(caption, bg_path=bg_path, vertical=True)
+                slide_img = await run_media_blocking(
+                    self.image_gen.create_slide,
+                    caption,
+                    bg_path=bg_path,
+                    vertical=True,
+                )
                 if slide_img and slide_img.exists():
                     # Move to unique path for compilation
                     dest_path = self.temp_dir / f"frame_{i}.jpg"
@@ -67,7 +78,8 @@ class VideoGenerator:
                 logger.error(f"Failed to remove existing video: {e}")
                 return None
 
-        success = self._run_ffmpeg(slide_paths, output_video_path)
+        ffmpeg_result = self._run_ffmpeg(slide_paths, output_video_path)
+        success = await ffmpeg_result if inspect.isawaitable(ffmpeg_result) else ffmpeg_result
         if success and output_video_path.exists():
             logger.info(f"Reel video compiled successfully at {output_video_path}")
             return output_video_path
@@ -109,19 +121,20 @@ Return ONLY a JSON array of 3 objects in this format:
 """
         try:
             model = genai.GenerativeModel(self.model_name)
-            response = model.generate_content(
+            response = await run_llm_blocking(
+                model.generate_content,
                 prompt,
                 generation_config={
                     "response_mime_type": "application/json",
                     "temperature": 0.8
-                }
+                },
             )
             return json.loads(response.text)
         except Exception as e:
             logger.error(f"Error generating video storyboard: {e}")
             return None
 
-    def _run_ffmpeg(self, slide_paths: List[Path], output_path: Path) -> bool:
+    async def _run_ffmpeg(self, slide_paths: List[Path], output_path: Path) -> bool:
         """Invokes local ffmpeg to assemble slides with fading transitions"""
         # Command syntax for ffmpeg fading slideshow
         # We loop each image for 4 seconds, using fade transitions of 0.5s
@@ -170,12 +183,18 @@ Return ONLY a JSON array of 3 objects in this format:
         
         try:
             logger.info("Executing ffmpeg: " + " ".join(cmd))
-            # Run command silently
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            if res.returncode == 0:
+            async with get_media_semaphore():
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                _, stderr = await proc.communicate()
+            if proc.returncode == 0:
                 return True
             else:
-                logger.error(f"ffmpeg failed with return code {res.returncode}. Stderr: {res.stderr}")
+                stderr_text = stderr.decode("utf-8", errors="replace") if stderr else ""
+                logger.error(f"ffmpeg failed with return code {proc.returncode}. Stderr: {stderr_text}")
                 return False
         except FileNotFoundError:
             logger.error("ffmpeg executable not found in system PATH. Cannot compile video.")

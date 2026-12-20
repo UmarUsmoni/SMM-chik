@@ -4,6 +4,7 @@ import google.generativeai as genai
 from google.api_core.exceptions import GoogleAPICallError, ResourceExhausted
 
 from smm_engine.config import GEMINI_API_KEY
+from smm_engine.utils.async_offload import run_llm_blocking
 
 logger = logging.getLogger(__name__)
 
@@ -119,9 +120,10 @@ async def generate_content_with_retry(prompt: str, initial_model: str, generatio
                 else:
                     logger.info(f"Attempting content generation using Gemini model: {model_name}")
                     model = genai.GenerativeModel(model_name)
-                    response = model.generate_content(
+                    response = await run_llm_blocking(
+                        model.generate_content,
                         prompt,
-                        generation_config=generation_config
+                        generation_config=generation_config,
                     )
                     
                     if response and response.text:

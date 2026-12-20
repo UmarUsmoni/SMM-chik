@@ -12,6 +12,7 @@ from smm_engine.analyzers.duplicates import Deduplicator
 from smm_engine.content.adapter import ContentAdapter
 from smm_engine.publishers.telegram_pub import TelegramPublisher
 from smm_engine.publishers.threads_pub import ThreadsPublisher
+from smm_engine.utils.async_offload import run_db_blocking
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,8 @@ class SMMPipeline:
     async def run(self) -> Dict[str, Any]:
         """Run at most one pipeline process against the shared database."""
         lease_owner = uuid.uuid4().hex
-        if not self.db.acquire_lease(
+        if not await run_db_blocking(
+            self.db.acquire_lease,
             PIPELINE_LEASE_NAME,
             lease_owner,
             PIPELINE_LEASE_TTL_SECONDS,
@@ -50,7 +52,7 @@ class SMMPipeline:
             return await self._run_once()
         finally:
             try:
-                self.db.release_lease(PIPELINE_LEASE_NAME, lease_owner)
+                await run_db_blocking(self.db.release_lease, PIPELINE_LEASE_NAME, lease_owner)
             except Exception as exc:
                 logger.error(
                     "Failed to release the pipeline lease (%s); it will expire automatically",
@@ -81,7 +83,7 @@ class SMMPipeline:
 
         # 2. Load recent items for fuzzy deduplication
         try:
-            recent_items = self.db.get_recent_items(limit=150)
+            recent_items = await run_db_blocking(self.db.get_recent_items, limit=150)
         except Exception as e:
             logger.error(f"Error loading recent items: {e}")
             recent_items = []
@@ -94,7 +96,7 @@ class SMMPipeline:
         for item in scraped_items:
             try:
                 # A. Exact duplicate check
-                if self.db.is_duplicate(item.source, item.source_id, item.url):
+                if await run_db_blocking(self.db.is_duplicate, item.source, item.source_id, item.url):
                     summary["duplicates"] += 1
                     continue
 
@@ -103,7 +105,14 @@ class SMMPipeline:
                 if duplicate_found:
                     summary["duplicates"] += 1
                     # Save to DB as duplicate/rejected directly to prevent re-processing
-                    self.db.save_news_item(item.source, item.source_id, item.title, item.url, item.raw_data)
+                    await run_db_blocking(
+                        self.db.save_news_item,
+                        item.source,
+                        item.source_id,
+                        item.title,
+                        item.url,
+                        item.raw_data,
+                    )
                     continue
 
                 # C. Hard limit on new items scored per run
@@ -112,7 +121,14 @@ class SMMPipeline:
                     break  # Stop processing further new items to protect API quota
 
                 # D. Save news item to DB
-                item_id = self.db.save_news_item(item.source, item.source_id, item.title, item.url, item.raw_data)
+                item_id = await run_db_blocking(
+                    self.db.save_news_item,
+                    item.source,
+                    item.source_id,
+                    item.title,
+                    item.url,
+                    item.raw_data,
+                )
                 if not item_id:
                     continue
 
@@ -122,10 +138,10 @@ class SMMPipeline:
                 reason = score_res.get("reason", "No reason provided")
                 
                 # F. Update scoring in database
-                self.db.update_scoring(item_id, score, reason, status='parsed')
+                await run_db_blocking(self.db.update_scoring, item_id, score, reason, status='parsed')
                 
                 # Retrieve full saved object to keep track
-                db_item = self.db.get_by_id(item_id)
+                db_item = await run_db_blocking(self.db.get_by_id, item_id)
                 new_items_processed.append(db_item)
                 summary["processed"] += 1
                 scored_count += 1
@@ -142,7 +158,7 @@ class SMMPipeline:
         # This includes items parsed during this run AND previously queued/parsed but not published
         try:
             # Get parsed items from DB and newly processed items, removing duplicates by ID
-            parsed_items = self.db.get_queue(status='parsed', limit=30)
+            parsed_items = await run_db_blocking(self.db.get_queue, status='parsed', limit=30)
             seen_ids = set()
             all_candidates = []
             for item in (parsed_items + new_items_processed):
@@ -188,7 +204,7 @@ class SMMPipeline:
                     raw_data=raw_data
                 )
                 
-                is_paused = self.db.get_setting("is_paused", "false") == "true"
+                is_paused = (await run_db_blocking(self.db.get_setting, "is_paused", "false")) == "true"
                 
                 if score >= AUTO_PUBLISH_THRESHOLD and not is_paused and not published_any:
                     # A. Auto-Publish!
@@ -207,8 +223,14 @@ class SMMPipeline:
                             # attempting an optional secondary channel. This
                             # prevents a Threads outage from causing a duplicate
                             # Telegram post on the next run.
-                            self.db.save_adapted_content(item_id, adapted["title"], adapted["text"], status='published')
-                            self.db.mark_published(item_id)
+                            await run_db_blocking(
+                                self.db.save_adapted_content,
+                                item_id,
+                                adapted["title"],
+                                adapted["text"],
+                                status='published',
+                            )
+                            await run_db_blocking(self.db.mark_published, item_id)
 
                             try:
                                 await self.threads_pub.publish_post(
@@ -225,12 +247,24 @@ class SMMPipeline:
                             continue
                         else:
                             # If publishing failed, save adapted content and keep in queue
-                            self.db.save_adapted_content(item_id, adapted["title"], adapted["text"], status='pending_review')
+                            await run_db_blocking(
+                                self.db.save_adapted_content,
+                                item_id,
+                                adapted["title"],
+                                adapted["text"],
+                                status='pending_review',
+                            )
                             summary["queued"] += 1
                             continue
                     else:
                         logger.warning(f"Adaptation failed for auto-publish candidate {item_id}. Moving to pending_review to prevent retry loop.")
-                        self.db.update_scoring(item_id, score, candidate.get("score_reason"), status='pending_review')
+                        await run_db_blocking(
+                            self.db.update_scoring,
+                            item_id,
+                            score,
+                            candidate.get("score_reason"),
+                            status='pending_review',
+                        )
                         summary["queued"] += 1
                         continue
                 
@@ -243,7 +277,13 @@ class SMMPipeline:
                     if adapted_count >= max_adaptations_per_run:
                         logger.info(f"Skipping adaptation for '{candidate.get('title')}' in this run (max_adaptations_per_run reached).")
                         # Transition to pending_review but mark text as None/waiting
-                        self.db.update_scoring(item_id, score, candidate.get("score_reason"), status='pending_review')
+                        await run_db_blocking(
+                            self.db.update_scoring,
+                            item_id,
+                            score,
+                            candidate.get("score_reason"),
+                            status='pending_review',
+                        )
                         summary["queued"] += 1
                         await self._send_moderation_notification(item_id, candidate.get("title"), score, candidate.get("score_reason"), None, None, candidate.get("source"))
                         continue
@@ -251,17 +291,35 @@ class SMMPipeline:
                     # Adapt text beforehand so it is ready for approval in Telegram Bot
                     adapted = await self.adapter.adapt_news(news_item)
                     if adapted:
-                        self.db.save_adapted_content(item_id, adapted["title"], adapted["text"], status='pending_review')
+                        await run_db_blocking(
+                            self.db.save_adapted_content,
+                            item_id,
+                            adapted["title"],
+                            adapted["text"],
+                            status='pending_review',
+                        )
                         summary["queued"] += 1
                         adapted_count += 1
                         await self._send_moderation_notification(item_id, candidate.get("title"), score, candidate.get("score_reason"), adapted["title"], adapted["text"], candidate.get("source"))
                     else:
-                        self.db.update_scoring(item_id, score, candidate.get("score_reason"), status='pending_review')
+                        await run_db_blocking(
+                            self.db.update_scoring,
+                            item_id,
+                            score,
+                            candidate.get("score_reason"),
+                            status='pending_review',
+                        )
                         summary["queued"] += 1
                         await self._send_moderation_notification(item_id, candidate.get("title"), score, candidate.get("score_reason"), None, None, candidate.get("source"))
                 else:
                     # C. Reject
-                    self.db.update_scoring(item_id, score, candidate.get("score_reason"), status='rejected')
+                    await run_db_blocking(
+                        self.db.update_scoring,
+                        item_id,
+                        score,
+                        candidate.get("score_reason"),
+                        status='rejected',
+                    )
                     
         except Exception as e:
             logger.error(f"Error in decision/publishing phase: {e}")
@@ -278,7 +336,7 @@ class SMMPipeline:
         )
         admin_chat_id = configured_admin
         if not admin_chat_id and not is_production:
-            admin_chat_id = self.db.get_setting("admin_chat_id")
+            admin_chat_id = await run_db_blocking(self.db.get_setting, "admin_chat_id")
         if not admin_chat_id:
             logger.info("No trusted admin chat is configured; skipping moderation notification")
             return
