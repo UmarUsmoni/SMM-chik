@@ -118,7 +118,7 @@
             height: 8px;
             background-color: var(--accent-green);
             border-radius: 50%;
-            animation: pulse 1.8s infinite;
+            animation: pulse 1.8s ease-in-out 2;
             box-shadow: 0 0 10px var(--accent-green);
         }
 
@@ -516,27 +516,159 @@
             margin-top: 1rem;
         }
 
-        /* Alert notifications (Toast) */
+        .sr-only {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            padding: 0;
+            margin: -1px;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+            white-space: nowrap;
+            border: 0;
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+            flex-wrap: wrap;
+        }
+
+        .card-header .card-title {
+            margin-bottom: 0;
+        }
+
+        .terminal-controls {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            flex-wrap: wrap;
+        }
+
+        .btn-sm {
+            padding: 0.5rem 0.95rem;
+            font-size: 0.85rem;
+            border-radius: 10px;
+        }
+
+        .btn[aria-pressed="true"] {
+            background: rgba(235, 94, 40, 0.16);
+            border-color: rgba(235, 94, 40, 0.4);
+            color: var(--primary-glow);
+        }
+
+        .source-link {
+            color: var(--secondary-glow);
+            font-size: 0.85rem;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            border-radius: 6px;
+        }
+
+        .source-link:hover {
+            text-decoration: underline;
+        }
+
+        .chart-summary {
+            margin-top: 1rem;
+            font-size: 0.9rem;
+            color: var(--text-muted);
+            line-height: 1.5;
+        }
+
+        .chart-data-details {
+            margin-top: 0.9rem;
+            border: 1px solid var(--border-color);
+            border-radius: 14px;
+            background: rgba(255, 255, 255, 0.02);
+            padding: 0.75rem 1rem;
+        }
+
+        .chart-data-details summary {
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: var(--text-main);
+            list-style-position: inside;
+            border-radius: 6px;
+        }
+
+        .chart-data-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 0.85rem;
+            font-size: 0.88rem;
+        }
+
+        .chart-data-table caption {
+            text-align: left;
+            color: var(--text-muted);
+            font-size: 0.82rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .chart-data-table th,
+        .chart-data-table td {
+            padding: 0.5rem 0.75rem;
+            border-bottom: 1px solid var(--border-color);
+            text-align: left;
+        }
+
+        .chart-data-table thead th {
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .chart-data-table tbody th {
+            font-weight: 600;
+            color: var(--text-main);
+        }
+
+        .chart-data-table tbody td {
+            color: var(--secondary-glow);
+            font-weight: 700;
+            text-align: right;
+        }
+
+        .chart-data-table thead th:last-child {
+            text-align: right;
+        }
+
+        /* Alert notifications (Persistent Live Regions) */
         .alert {
             position: fixed;
             bottom: 30px;
             right: 30px;
             padding: 1.2rem 1.8rem;
             border-radius: 16px;
-            background: rgba(13, 17, 28, 0.9);
+            background: rgba(13, 17, 28, 0.95);
             border: 1px solid var(--border-color);
             border-left: 4px solid var(--primary-glow);
             box-shadow: 0 10px 40px rgba(0,0,0,0.6);
-            display: none;
             z-index: 1000;
             backdrop-filter: blur(20px);
             font-weight: 600;
-            animation: slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            opacity: 0;
+            pointer-events: none;
+            transform: translateX(24px);
+            transition: opacity 0.25s ease, transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
         }
 
-        @keyframes slideIn {
-            from { transform: translateX(120%); opacity: 0; }
-            to { transform: translateX(0); opacity: 1; }
+        .alert.is-visible {
+            opacity: 1;
+            pointer-events: auto;
+            transform: translateX(0);
+        }
+
+        .alert-error {
+            border-left-color: var(--accent-red);
         }
 
         /* Realtime Logs Terminal */
@@ -574,9 +706,44 @@
 
         .btn:focus-visible,
         .archive-toggle:focus-visible,
-        .switch:focus-within {
+        .switch:focus-within,
+        .source-link:focus-visible,
+        .chart-data-details summary:focus-visible,
+        #terminal-logs:focus-visible,
+        #queue-empty-state:focus-visible {
             outline: 3px solid var(--secondary-glow);
             outline-offset: 3px;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .status-dot {
+                animation: none;
+            }
+
+            .alert,
+            .metric-card,
+            .metric-icon-box,
+            .card,
+            .queue-item,
+            .btn,
+            .slider,
+            .slider:before,
+            #archive-toggle-icon {
+                animation: none !important;
+                transition: none !important;
+            }
+
+            .alert {
+                transform: none;
+            }
+
+            .metric-card:hover,
+            .metric-card:hover .metric-icon-box,
+            .queue-item:hover,
+            .btn:hover,
+            .btn:active {
+                transform: none;
+            }
         }
 
         @media (max-width: 600px) {
@@ -630,6 +797,7 @@
                 width: 100%;
             }
 
+            .card-header,
             .card-title,
             .queue-header {
                 align-items: flex-start;
@@ -658,11 +826,12 @@
             <p style="color: var(--text-muted); font-size: 0.95rem; margin-top: 0.3rem;">Панель автоматического SMM-редактора</p>
         </div>
         <div class="status-badge">
-            <span class="status-dot"></span>
+            <span class="status-dot" aria-hidden="true"></span>
             <span>Система активна</span>
         </div>
     </header>
 
+    <main>
     <!-- Metrics -->
     <section class="metrics-grid" aria-label="Ключевые показатели">
         <div class="metric-card">
@@ -670,33 +839,33 @@
                 <span class="metric-title">Новые (спарсено)</span>
                 <div class="value" id="count-parsed">{{ stats.parsed }}</div>
             </div>
-            <div class="metric-icon-box">📥</div>
+            <div class="metric-icon-box" aria-hidden="true">📥</div>
         </div>
         <div class="metric-card" style="border-bottom: 2px solid rgba(235, 94, 40, 0.3);">
             <div class="metric-info">
                 <span class="metric-title">В очереди</span>
                 <div class="value" id="count-pending" style="color: var(--primary-glow);">{{ stats.pending_review }}</div>
             </div>
-            <div class="metric-icon-box" style="color: var(--primary-glow);">⏳</div>
+            <div class="metric-icon-box" style="color: var(--primary-glow);" aria-hidden="true">⏳</div>
         </div>
         <div class="metric-card" style="border-bottom: 2px solid rgba(16, 185, 129, 0.3);">
             <div class="metric-info">
                 <span class="metric-title">Опубликовано</span>
                 <div class="value" id="count-published" style="color: var(--accent-green);">{{ stats.published }}</div>
             </div>
-            <div class="metric-icon-box" style="color: var(--accent-green);">✅</div>
+            <div class="metric-icon-box" style="color: var(--accent-green);" aria-hidden="true">✅</div>
         </div>
         <div class="metric-card" style="border-bottom: 2px solid rgba(239, 68, 68, 0.3);">
             <div class="metric-info">
                 <span class="metric-title">Отклонено</span>
                 <div class="value" id="count-rejected" style="color: var(--accent-red);">{{ stats.rejected }}</div>
             </div>
-            <div class="metric-icon-box" style="color: var(--accent-red);">❌</div>
+            <div class="metric-icon-box" style="color: var(--accent-red);" aria-hidden="true">❌</div>
         </div>
     </section>
 
     <!-- Controls -->
-    <section class="controls-section">
+    <section class="controls-section" aria-label="Управление публикацией и парсингом">
         <div class="switch-container">
             <label class="switch-label" for="pause-toggle">Автоматическая публикация постов (85+):</label>
             <label class="switch">
@@ -705,8 +874,8 @@
             </label>
         </div>
         <div class="controls-actions">
-            <button type="button" class="btn btn-force" onclick="triggerPipeline()">🚀 Запустить парсер сейчас</button>
-            <button type="button" class="btn btn-secondary" onclick="clearDatabase()">🧹 Очистить базу дубликатов</button>
+            <button type="button" class="btn btn-force" onclick="triggerPipeline()"><span aria-hidden="true">🚀</span> Запустить парсер сейчас</button>
+            <button type="button" class="btn btn-secondary" onclick="clearDatabase()"><span aria-hidden="true">🧹</span> Очистить базу дубликатов</button>
         </div>
     </section>
 
@@ -715,29 +884,29 @@
         <!-- Moderation Queue -->
         <section class="card">
             <h2 class="card-title">
-                <span>⏳ Очередь на модерацию</span>
+                <span><span aria-hidden="true">⏳</span> Очередь на модерацию</span>
                 <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: normal; background: rgba(255,255,255,0.03); padding: 0.4rem 0.8rem; border-radius: 8px; border: 1px solid var(--border-color);">Посты с оценкой 70-84</span>
             </h2>
             
             <div class="queue-list" id="queue-container">
                 {% if not queue_items %}
-                    <p style="color: var(--text-muted); text-align: center; padding: 4rem 2rem;">Очередь пуста. Все новости обработаны! 🏖️</p>
+                    <p id="queue-empty-state" tabindex="-1" style="color: var(--text-muted); text-align: center; padding: 4rem 2rem;">Очередь пуста. Все новости обработаны! <span aria-hidden="true">🏖️</span></p>
                 {% else %}
                     {% for item in queue_items %}
                         <div class="queue-item" id="item-{{ item.id }}">
                             <div class="queue-header">
-                                <span class="queue-title">{{ item.adapted_title if item.adapted_title else item.title }}</span>
+                                <h3 class="queue-title" id="queue-title-{{ item.id }}">{{ item.adapted_title if item.adapted_title else item.title }}</h3>
                                 <span class="queue-score {% if item.score >= 80 %}score-high{% else %}score-med{% endif %}">{{ item.score }}/100</span>
                             </div>
                             <div class="queue-meta">
                                 <span>Источник: <strong>{{ item.source }}</strong></span>
-                                <span style="opacity: 0.3;">•</span>
+                                <span style="opacity: 0.3;" aria-hidden="true">•</span>
                                 <span>Анализ: <strong>{{ item.score_reason }}</strong></span>
                             </div>
-                            <div class="queue-preview">{% if item.adapted_text %}{{ item.adapted_text }}{% else %}⚠️ <i>Текст не был адаптирован из-за временных лимитов ИИ. При нажатии «Опубликовать» система автоматически сгенерирует текст поста на лету.</i>{% endif %}</div>
+                            <div class="queue-preview">{% if item.adapted_text %}{{ item.adapted_text }}{% else %}<span aria-hidden="true">⚠️</span> <i>Текст не был адаптирован из-за временных лимитов ИИ. При нажатии «Опубликовать» система автоматически сгенерирует текст поста на лету.</i>{% endif %}</div>
                             <div class="queue-actions">
-                                <button type="button" class="btn btn-approve" onclick="moderateItem({{ item.id }}, 'approve')">✅ Опубликовать</button>
-                                <button type="button" class="btn btn-reject" onclick="moderateItem({{ item.id }}, 'reject')">❌ Отклонить</button>
+                                <button type="button" class="btn btn-approve" aria-labelledby="approve-label-{{ item.id }} queue-title-{{ item.id }}" onclick="moderateItem({{ item.id }}, 'approve')"><span aria-hidden="true">✅</span> <span id="approve-label-{{ item.id }}">Опубликовать</span></button>
+                                <button type="button" class="btn btn-reject" aria-labelledby="reject-label-{{ item.id }} queue-title-{{ item.id }}" onclick="moderateItem({{ item.id }}, 'reject')"><span aria-hidden="true">❌</span> <span id="reject-label-{{ item.id }}">Отклонить</span></button>
                             </div>
                         </div>
                     {% endfor %}
@@ -747,10 +916,43 @@
 
         <!-- Charts / Analytics -->
         <section class="card analytics-card">
-            <h2 class="card-title">📈 Статистика канала</h2>
+            <h2 class="card-title"><span><span aria-hidden="true">📈</span> Статистика канала</span></h2>
             <div class="chart-wrapper">
-                <canvas id="metricsChart" role="img" aria-label="Количество публикаций по дням"></canvas>
+                <canvas id="metricsChart" role="img" aria-label="Количество публикаций по дням" aria-describedby="metricsChartSummary"></canvas>
             </div>
+            <p id="metricsChartSummary" class="chart-summary">
+                {% if chart_labels and chart_values %}
+                    За период с {{ chart_labels[0] }} по {{ chart_labels[-1] }}: всего {{ chart_values | sum }} публикаций (максимум {{ chart_values | max }} в день).
+                {% else %}
+                    Нет данных о публикациях за выбранный период.
+                {% endif %}
+            </p>
+            <details class="chart-data-details">
+                <summary>Таблица данных по дням</summary>
+                <table class="chart-data-table">
+                    <caption>Количество публикаций по дням</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Дата</th>
+                            <th scope="col">Публикации</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% if chart_labels %}
+                            {% for label in chart_labels %}
+                                <tr>
+                                    <th scope="row">{{ label }}</th>
+                                    <td>{{ chart_values[loop.index0] if loop.index0 < (chart_values | length) else 0 }}</td>
+                                </tr>
+                            {% endfor %}
+                        {% else %}
+                            <tr>
+                                <td colspan="2">Нет данных</td>
+                            </tr>
+                        {% endif %}
+                    </tbody>
+                </table>
+            </details>
         </section>
     </div>
 
@@ -758,7 +960,7 @@
     <section class="card" style="margin-top: 2rem;">
         <h2 class="card-title" style="margin-bottom: 0;">
             <button type="button" class="archive-toggle" aria-expanded="false" aria-controls="archive-content" onclick="toggleArchive(this)">
-                <span>📁 Архив отсеянных новостей <span style="font-size: 0.95rem; color: var(--text-muted); font-weight: normal; margin-left: 0.5rem;">(Последние 10 отклонённых AI)</span></span>
+                <span><span aria-hidden="true">📁</span> Архив отсеянных новостей <span style="font-size: 0.95rem; color: var(--text-muted); font-weight: normal; margin-left: 0.5rem;">(Последние 10 отклонённых AI)</span></span>
                 <span id="archive-toggle-icon" aria-hidden="true" style="transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); font-size: 0.85rem; color: var(--text-muted);">▼</span>
             </button>
         </h2>
@@ -771,18 +973,18 @@
                     {% for item in rejected_items %}
                         <div class="queue-item" style="opacity: 0.65; background: rgba(255,255,255,0.005);">
                             <div class="queue-header">
-                                <span class="queue-title" style="text-decoration: line-through; color: var(--text-muted); font-size: 1.05rem;">{{ item.title }}</span>
+                                <h3 class="queue-title" id="archive-title-{{ item.id if item.id is defined else loop.index }}" style="text-decoration: line-through; color: var(--text-muted); font-size: 1.05rem;">{{ item.title }}</h3>
                                 <span class="queue-score" style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.2); color: var(--accent-red);">{{ item.score }}/100</span>
                             </div>
                             <div class="queue-meta">
                                 <span>Источник: <strong>{{ item.source }}</strong></span>
-                                <span style="opacity: 0.3;">•</span>
+                                <span style="opacity: 0.3;" aria-hidden="true">•</span>
                                 <span>Причина отсева: <strong style="color: #ffb703;">{{ item.score_reason }}</strong></span>
                             </div>
                             {% if item.url %}
                             {% set safe_url = item.url | safe_external_url %}
                             {% if safe_url %}
-                            <div style="margin-top: 0.5rem;"><a href="{{ safe_url }}" target="_blank" rel="noopener noreferrer" style="color: var(--secondary-glow); font-size: 0.85rem; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">🔗 Ссылка на источник</a></div>
+                            <div style="margin-top: 0.5rem;"><a href="{{ safe_url }}" target="_blank" rel="noopener noreferrer" class="source-link"><span aria-hidden="true">🔗</span> Ссылка на источник<span class="sr-only">: {{ item.title }}</span> (откроется в новой вкладке)</a></div>
                             {% endif %}
                             {% endif %}
                         </div>
@@ -794,34 +996,61 @@
 
     <!-- Logs Terminal -->
     <section class="card" style="margin-top: 2rem; margin-bottom: 3rem;">
-        <h2 class="card-title">🖥️ Терминал логов (Реальное время)</h2>
-        <div id="terminal-logs">Загрузка логов...</div>
+        <div class="card-header">
+            <h2 class="card-title" id="logs-heading"><span><span aria-hidden="true">🖥️</span> Терминал логов (Реальное время)</span></h2>
+            <div class="terminal-controls">
+                <button type="button" id="logs-pause-btn" class="btn btn-secondary btn-sm" aria-pressed="false" onclick="toggleLogsPolling()"><span id="logs-pause-icon" aria-hidden="true">⏸️</span> <span id="logs-pause-label">Пауза</span></button>
+                <button type="button" id="logs-refresh-btn" class="btn btn-secondary btn-sm" onclick="fetchLogs()"><span aria-hidden="true">🔄</span> Обновить</button>
+            </div>
+        </div>
+        <div id="terminal-logs" tabindex="0" role="region" aria-labelledby="logs-heading">Загрузка логов...</div>
     </section>
+    </main>
 </div>
 
-<div class="alert" id="toast" role="status" aria-live="polite">Действие выполнено успешно!</div>
+<div class="alert" id="toast-status" role="status" aria-live="polite" aria-atomic="true"></div>
+<div class="alert alert-error" id="toast-alert" role="alert" aria-live="assertive" aria-atomic="true"></div>
 
 <script>
-    // Toast notifications
+    const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    function prefersReducedMotion() {
+        return reducedMotionQuery.matches;
+    }
+
+    // Persistent split live regions for toast notifications
     function showToast(text, type = 'info') {
-        const toast = document.getElementById('toast');
-        toast.innerText = text;
-        
-        // Dynamic border color based on notification type
-        if (type === 'error') {
-            toast.style.borderLeftColor = 'var(--accent-red)';
-        } else if (type === 'success') {
-            toast.style.borderLeftColor = 'var(--accent-green)';
-        } else {
-            toast.style.borderLeftColor = 'var(--primary-glow)';
+        const statusRegion = document.getElementById('toast-status');
+        const alertRegion = document.getElementById('toast-alert');
+        const isError = type === 'error';
+        const target = isError ? alertRegion : statusRegion;
+        const other = isError ? statusRegion : alertRegion;
+
+        if (window.toastAnnounceTimeout) {
+            clearTimeout(window.toastAnnounceTimeout);
         }
-        
-        toast.style.display = 'block';
         if (window.toastTimeout) {
             clearTimeout(window.toastTimeout);
         }
+
+        other.classList.remove('is-visible');
+
+        if (isError) {
+            target.style.borderLeftColor = 'var(--accent-red)';
+        } else if (type === 'success') {
+            target.style.borderLeftColor = 'var(--accent-green)';
+        } else {
+            target.style.borderLeftColor = 'var(--primary-glow)';
+        }
+
+        // Clear then re-insert on a brief tick so repeated identical messages announce
+        target.textContent = '';
+        window.toastAnnounceTimeout = setTimeout(() => {
+            target.textContent = text;
+            target.classList.add('is-visible');
+        }, 20);
+
         window.toastTimeout = setTimeout(() => {
-            toast.style.display = 'none';
+            target.classList.remove('is-visible');
         }, 4000);
     }
 
@@ -860,15 +1089,41 @@
             if (resp.ok) {
                 const element = document.getElementById(`item-${id}`);
                 if (element) {
-                    element.classList.add('fade-out');
-                    setTimeout(() => {
-                        element.remove();
-                        // Check if container has items remaining
-                        const container = document.getElementById('queue-container');
-                        if (container.children.length === 0) {
-                            container.innerHTML = '<p style="color: var(--text-muted); text-align: center; padding: 4rem 2rem;">Очередь пуста. Все новости обработаны! 🏖️</p>';
+                    const actionSelector = action === 'reject' ? '.btn-reject' : '.btn-approve';
+                    const findAdjacentQueueItem = (el, dir) => {
+                        let sibling = dir === 'next' ? el.nextElementSibling : el.previousElementSibling;
+                        while (sibling) {
+                            if (sibling.classList.contains('queue-item') && !sibling.classList.contains('fade-out')) {
+                                return sibling;
+                            }
+                            sibling = dir === 'next' ? sibling.nextElementSibling : sibling.previousElementSibling;
                         }
-                    }, 300);
+                        return null;
+                    };
+
+                    element.classList.add('fade-out');
+                    const removeDelay = prefersReducedMotion() ? 0 : 300;
+                    setTimeout(() => {
+                        const container = document.getElementById('queue-container');
+                        const nextItem = findAdjacentQueueItem(element, 'next') || findAdjacentQueueItem(element, 'prev');
+
+                        if (nextItem) {
+                            const nextTarget = nextItem.querySelector(actionSelector) || nextItem.querySelector('button');
+                            if (nextTarget) {
+                                nextTarget.focus();
+                            }
+                            element.remove();
+                        } else {
+                            const emptyState = document.createElement('p');
+                            emptyState.id = 'queue-empty-state';
+                            emptyState.tabIndex = -1;
+                            emptyState.style.cssText = 'color: var(--text-muted); text-align: center; padding: 4rem 2rem;';
+                            emptyState.innerHTML = 'Очередь пуста. Все новости обработаны! <span aria-hidden="true">🏖️</span>';
+                            container.appendChild(emptyState);
+                            emptyState.focus();
+                            element.remove();
+                        }
+                    }, removeDelay);
                 }
                 
                 // Update stats counter values
@@ -980,6 +1235,7 @@
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            animation: prefersReducedMotion() ? false : {},
             scales: {
                 y: {
                     grid: { color: 'rgba(255, 255, 255, 0.03)' },
@@ -1034,9 +1290,46 @@
         }
     }
 
-    // Initial load and interval
+    // Initial load and controllable polling interval
+    let logsPollInterval = null;
+    let logsPaused = false;
+
+    function startLogsPolling() {
+        if (logsPollInterval) {
+            clearInterval(logsPollInterval);
+        }
+        logsPollInterval = setInterval(fetchLogs, 4000);
+    }
+
+    function stopLogsPolling() {
+        if (logsPollInterval) {
+            clearInterval(logsPollInterval);
+            logsPollInterval = null;
+        }
+    }
+
+    function toggleLogsPolling() {
+        const btn = document.getElementById('logs-pause-btn');
+        const label = document.getElementById('logs-pause-label');
+        const icon = document.getElementById('logs-pause-icon');
+
+        logsPaused = !logsPaused;
+        btn.setAttribute('aria-pressed', String(logsPaused));
+
+        if (logsPaused) {
+            stopLogsPolling();
+            icon.textContent = '▶️';
+            label.textContent = 'Возобновить';
+        } else {
+            icon.textContent = '⏸️';
+            label.textContent = 'Пауза';
+            fetchLogs();
+            startLogsPolling();
+        }
+    }
+
     fetchLogs();
-    setInterval(fetchLogs, 4000);
+    startLogsPolling();
 </script>
 
 </body>

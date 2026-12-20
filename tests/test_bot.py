@@ -829,3 +829,105 @@ def test_auto_register_admin_chat_id():
         
     admin_chat = bot.app.db.get_setting("admin_chat_id")
     assert admin_chat == "998877"
+
+
+def test_dashboard_accessibility_landmarks_chart_table_and_controls():
+    """Verify semantic landmarks, chart data table, split live regions, and log controls."""
+    import bot.app
+
+    pending_id = bot.app.db.save_news_item(
+        "trusted",
+        "pending-1",
+        "Pending News Title",
+        "https://example.com/pending",
+        {},
+    )
+    bot.app.db.update_scoring(pending_id, 78, "Relevant topic", status="pending_review")
+    bot.app.db.save_adapted_content(
+        pending_id,
+        "Adapted Pending Heading",
+        "Preview body text",
+        status="pending_review",
+    )
+
+    rejected_id = bot.app.db.save_news_item(
+        "trusted",
+        "rejected-1",
+        "Rejected News Title",
+        "https://example.com/rejected",
+        {},
+    )
+    bot.app.db.update_scoring(rejected_id, 30, "Off-topic", status="rejected")
+
+    chart_rows = [
+        {"date": "2026-12-18", "count": 2},
+        {"date": "2026-12-19", "count": 5},
+    ]
+    with patch.object(bot.app.db, "get_publication_stats", return_value=chart_rows):
+        resp = client.get("/")
+
+    assert resp.status_code == 200
+    html = resp.text
+
+    # Single <main> landmark
+    assert html.count("<main>") == 1
+    assert html.count("</main>") == 1
+
+    # Chart summary linked via aria-describedby and collapsible semantic data table
+    assert 'aria-describedby="metricsChartSummary"' in html
+    assert 'id="metricsChartSummary"' in html
+    assert "2026-12-18" in html and "2026-12-19" in html
+    assert "<details class=\"chart-data-details\">" in html
+    assert "<caption>Количество публикаций по дням</caption>" in html
+    assert '<th scope="col">Дата</th>' in html
+    assert '<th scope="col">Публикации</th>' in html
+    assert '<th scope="row">2026-12-18</th>' in html
+    assert "<td>2</td>" in html
+    assert '<th scope="row">2026-12-19</th>' in html
+    assert "<td>5</td>" in html
+
+    # Queue and archive item titles use <h3> with item-scoped labels and new-tab notice
+    assert f'<h3 class="queue-title" id="queue-title-{pending_id}">Adapted Pending Heading</h3>' in html
+    assert f'aria-labelledby="approve-label-{pending_id} queue-title-{pending_id}"' in html
+    assert f'aria-labelledby="reject-label-{pending_id} queue-title-{pending_id}"' in html
+    assert f'<h3 class="queue-title" id="archive-title-{rejected_id}"' in html
+    assert "Rejected News Title" in html
+    assert "(откроется в новой вкладке)" in html
+
+    # Persistent split live regions (polite status + assertive alert) without display: none
+    assert 'id="toast-status" role="status" aria-live="polite" aria-atomic="true"' in html
+    assert 'id="toast-alert" role="alert" aria-live="assertive" aria-atomic="true"' in html
+    assert "toast.style.display" not in html
+
+    # Log terminal keyboard focus, region semantics, pause/resume toggle, and refresh control
+    assert 'id="terminal-logs" tabindex="0" role="region" aria-labelledby="logs-heading"' in html
+    assert 'id="logs-pause-btn"' in html
+    assert 'aria-pressed="false"' in html
+    assert 'id="logs-refresh-btn"' in html
+
+    # Reduced motion and capped status-dot pulse animation
+    assert "@media (prefers-reduced-motion: reduce)" in html
+    assert "animation: pulse 1.8s infinite" not in html
+    assert "animation: pulse 1.8s ease-in-out 2" in html
+
+    # Decorative emojis are hidden from assistive technology
+    assert '<div class="metric-icon-box" aria-hidden="true">📥</div>' in html
+    assert '<span aria-hidden="true">🚀</span> Запустить парсер сейчас' in html
+    assert '<span aria-hidden="true">✅</span> <span id="approve-label-' in html
+    assert '<span aria-hidden="true">❌</span> <span id="reject-label-' in html
+
+
+def test_dashboard_503_page_accessibility():
+    """Verify 503 fallback page includes doctype, lang=ru, viewport meta, main, and accessible button."""
+    with patch("bot.app.db.get_stats", side_effect=RuntimeError("db overloaded")):
+        resp = client.get("/")
+
+    assert resp.status_code == 503
+    html = resp.text
+    assert "<!DOCTYPE html>" in html
+    assert '<html lang="ru">' in html
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1.0">' in html
+    assert "<main>" in html and "</main>" in html
+    assert '<button type="button" onclick="window.location.reload()">Обновить страницу <span aria-hidden="true">🔄</span></button>' in html
+    assert "button:focus-visible" in html
+
