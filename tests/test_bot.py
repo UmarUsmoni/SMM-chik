@@ -521,6 +521,169 @@ def test_dashboard_rate_limits_repeated_invalid_credentials():
             bot.app.failed_auth_attempts.clear()
 
 
+def test_dashboard_missing_credentials_do_not_trigger_rate_limit():
+    """Unauthenticated Basic Auth challenges must not lock out valid logins."""
+    import bot.app
+
+    def mock_getenv(key, default=None):
+        values = {
+            "DASHBOARD_USERNAME": "secure_admin",
+            "DASHBOARD_PASSWORD": "secure_password",
+        }
+        return values.get(key, default)
+
+    bot.app.failed_auth_attempts.clear()
+
+    try:
+        with patch("os.getenv", side_effect=mock_getenv):
+            for _ in range(6):
+                challenge = client.get("/")
+                assert challenge.status_code == 401
+                assert challenge.headers["WWW-Authenticate"] == "Basic"
+
+            assert bot.app.failed_auth_attempts == {}
+
+            valid = client.get("/", auth=("secure_admin", "secure_password"))
+            assert valid.status_code == 200
+
+            for _ in range(5):
+                wrong = client.get("/", auth=("secure_admin", "wrong_password"))
+                assert wrong.status_code == 401
+
+            blocked = client.get("/", auth=("secure_admin", "secure_password"))
+            assert blocked.status_code == 429
+            assert blocked.headers["Retry-After"] == "300"
+    finally:
+        bot.app.failed_auth_attempts.clear()
+
+
+def test_dashboard_rate_limit_isolates_clients_behind_trusted_proxy():
+    """Trusted proxies isolate rate limits per real client IP and ignore spoofed left hops."""
+    import bot.app
+
+    def mock_getenv(key, default=None):
+        values = {
+            "DASHBOARD_USERNAME": "secure_admin",
+            "DASHBOARD_PASSWORD": "secure_password",
+            "FORWARDED_ALLOW_IPS": "10.0.0.0/8",
+        }
+        return values.get(key, default)
+
+    bot.app.failed_auth_attempts.clear()
+    proxied_client = TestClient(bot.app.app, client=("10.0.0.5", 50000))
+
+    try:
+        with patch("os.getenv", side_effect=mock_getenv):
+            for idx in range(5):
+                resp = proxied_client.get(
+                    "/",
+                    headers={"X-Forwarded-For": f"192.0.2.{idx + 1}, 203.0.113.10"},
+                    auth=("attacker", "wrong"),
+                )
+                assert resp.status_code == 401
+
+            # Changing the spoofed leftmost hop must not bypass the attacker's lockout.
+            blocked = proxied_client.get(
+                "/",
+                headers={"X-Forwarded-For": "192.0.2.99, 203.0.113.10"},
+                auth=("attacker", "wrong"),
+            )
+            assert blocked.status_code == 429
+
+            # Another user behind the same trusted proxy is unaffected.
+            admin_resp = proxied_client.get(
+                "/",
+                headers={"X-Forwarded-For": "198.51.100.20"},
+                auth=("secure_admin", "secure_password"),
+            )
+            assert admin_resp.status_code == 200
+    finally:
+        bot.app.failed_auth_attempts.clear()
+
+
+def test_dashboard_rate_limit_ignores_spoofed_forwarded_for_from_untrusted_peer():
+    """Untrusted peers and unset/wildcard FORWARDED_ALLOW_IPS cannot spoof client IP."""
+    import bot.app
+
+    untrusted_client = TestClient(bot.app.app, client=("198.51.100.99", 50000))
+
+    for forwarded_allow_ips in (None, "", "*", "not-a-cidr"):
+        def mock_getenv(key, default=None, allow_ips=forwarded_allow_ips):
+            values = {
+                "DASHBOARD_USERNAME": "secure_admin",
+                "DASHBOARD_PASSWORD": "secure_password",
+                "FORWARDED_ALLOW_IPS": allow_ips,
+            }
+            return values.get(key, default)
+
+        bot.app.failed_auth_attempts.clear()
+        try:
+            with patch("os.getenv", side_effect=mock_getenv):
+                for idx in range(5):
+                    resp = untrusted_client.get(
+                        "/",
+                        headers={"X-Forwarded-For": f"203.0.113.{idx + 1}"},
+                        auth=("attacker", "wrong"),
+                    )
+                    assert resp.status_code == 401
+
+                blocked = untrusted_client.get(
+                    "/",
+                    headers={"X-Forwarded-For": "203.0.113.99"},
+                    auth=("attacker", "wrong"),
+                )
+                assert blocked.status_code == 429
+                assert list(bot.app.failed_auth_attempts.keys()) == ["198.51.100.99"]
+        finally:
+            bot.app.failed_auth_attempts.clear()
+
+
+def test_dashboard_failed_auth_attempts_respects_client_limit():
+    """Tracked failed-auth client keys stay capped at AUTH_FAILURE_CLIENT_LIMIT."""
+    import bot.app
+
+    def mock_getenv(key, default=None):
+        values = {
+            "DASHBOARD_USERNAME": "secure_admin",
+            "DASHBOARD_PASSWORD": "secure_password",
+            "FORWARDED_ALLOW_IPS": "10.0.0.0/8",
+        }
+        return values.get(key, default)
+
+    bot.app.failed_auth_attempts.clear()
+    proxied_client = TestClient(bot.app.app, client=("10.0.0.5", 50000))
+
+    try:
+        with patch("os.getenv", side_effect=mock_getenv), patch.object(
+            bot.app, "AUTH_FAILURE_CLIENT_LIMIT", 3
+        ):
+            for idx in range(5):
+                resp = proxied_client.get(
+                    "/",
+                    headers={"X-Forwarded-For": f"203.0.113.{idx + 1}"},
+                    auth=("attacker", "wrong"),
+                )
+                assert resp.status_code == 401
+
+            assert len(bot.app.failed_auth_attempts) == 3
+            assert list(bot.app.failed_auth_attempts.keys()) == [
+                "203.0.113.3",
+                "203.0.113.4",
+                "203.0.113.5",
+            ]
+    finally:
+        bot.app.failed_auth_attempts.clear()
+
+
+def test_procfile_configures_forwarded_allow_ips():
+    """Procfile passes explicit proxy-header and forwarded-allow-ips flags to Uvicorn."""
+    from pathlib import Path
+
+    procfile = (Path(__file__).resolve().parents[1] / "Procfile").read_text(encoding="utf-8")
+    assert "--proxy-headers" in procfile
+    assert '--forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}"' in procfile
+
+
 def test_security_headers_enforced():
     """Verify that secure HTTP headers are included in dashboard and API responses."""
     resp = client.get("/")

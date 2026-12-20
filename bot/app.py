@@ -269,6 +269,71 @@ def production_configuration_ready() -> bool:
     )
 
 
+def _parse_trusted_proxy_networks(
+    raw_value: Optional[str],
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Parse comma-separated trusted proxy IPs or CIDRs, ignoring invalid entries."""
+    if not raw_value:
+        return ()
+
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for entry in raw_value.split(","):
+        candidate = entry.strip()
+        if not candidate or candidate == "*":
+            continue
+        try:
+            networks.append(ipaddress.ip_network(candidate, strict=False))
+        except ValueError:
+            logger.warning(
+                "Ignoring invalid trusted proxy entry in FORWARDED_ALLOW_IPS: %r",
+                candidate,
+            )
+    return tuple(networks)
+
+
+def _is_trusted_proxy(
+    host: str,
+    trusted_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...],
+) -> bool:
+    if not trusted_networks:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(ip in network for network in trusted_networks)
+
+
+def resolve_client_ip(request: Request) -> str:
+    """Resolve client IP, trusting X-Forwarded-For only from configured proxy networks."""
+    peer_host = request.client.host if request.client and request.client.host else "unknown"
+    trusted_networks = _parse_trusted_proxy_networks(os.getenv("FORWARDED_ALLOW_IPS"))
+    if not _is_trusted_proxy(peer_host, trusted_networks):
+        return peer_host
+
+    raw_hops = [
+        part.strip()
+        for header_value in request.headers.getlist("x-forwarded-for")
+        for part in header_value.split(",")
+        if part.strip()
+    ]
+    if not raw_hops:
+        return peer_host
+
+    # Walk right-to-left (closest hop first) and pick the first untrusted client IP.
+    last_valid_ip: Optional[str] = None
+    for candidate in reversed(raw_hops):
+        try:
+            normalized = str(ipaddress.ip_address(candidate))
+        except ValueError:
+            return peer_host
+        last_valid_ip = normalized
+        if not _is_trusted_proxy(normalized, trusted_networks):
+            return normalized
+
+    return last_valid_ip or peer_host
+
+
 async def authenticate_dashboard(
     request: Request,
     credentials: Optional[HTTPBasicCredentials] = Depends(security),
@@ -285,27 +350,25 @@ async def authenticate_dashboard(
             )
         return None
         
-    client_key = request.client.host if request.client else "unknown"
+    client_key = resolve_client_ip(request)
     now = time.monotonic()
-    if (
-        client_key not in failed_auth_attempts
-        and len(failed_auth_attempts) >= AUTH_FAILURE_CLIENT_LIMIT
-    ):
-        failed_auth_attempts.pop(next(iter(failed_auth_attempts)))
-    recent_failures = failed_auth_attempts.setdefault(client_key, collections.deque())
-    cutoff = now - AUTH_FAILURE_WINDOW_SECONDS
-    while recent_failures and recent_failures[0] <= cutoff:
-        recent_failures.popleft()
+    recent_failures = failed_auth_attempts.get(client_key)
+    if recent_failures is not None:
+        cutoff = now - AUTH_FAILURE_WINDOW_SECONDS
+        while recent_failures and recent_failures[0] <= cutoff:
+            recent_failures.popleft()
+        if not recent_failures:
+            failed_auth_attempts.pop(client_key, None)
+            recent_failures = None
 
-    if len(recent_failures) >= AUTH_FAILURE_LIMIT:
+    if recent_failures is not None and len(recent_failures) >= AUTH_FAILURE_LIMIT:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many authentication attempts",
             headers={"Retry-After": str(AUTH_FAILURE_WINDOW_SECONDS)},
         )
 
-    if not credentials:
-        recent_failures.append(now)
+    if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
@@ -315,6 +378,11 @@ async def authenticate_dashboard(
     correct_username = secrets.compare_digest(credentials.username, username)
     correct_password = secrets.compare_digest(credentials.password, password)
     if not (correct_username and correct_password):
+        if recent_failures is None:
+            if len(failed_auth_attempts) >= AUTH_FAILURE_CLIENT_LIMIT:
+                failed_auth_attempts.pop(next(iter(failed_auth_attempts)))
+            recent_failures = collections.deque()
+            failed_auth_attempts[client_key] = recent_failures
         recent_failures.append(now)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
